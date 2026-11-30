@@ -226,7 +226,7 @@
               "type": "column",
               "children": [],
               "size": {
-                "px": 0.5
+                "px": 0.2
               },
               "background": "background"
             }
