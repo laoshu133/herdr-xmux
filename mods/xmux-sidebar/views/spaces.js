@@ -22,11 +22,11 @@ import { PRStatusObserver, prPlaceKey, prAppearance } from "../git/pr-status.js"
 import { spaceFolder, checkoutKey, readCheckout } from "../git/checkouts.js";
 import { loadSettings, duration } from "../shared/settings.js";
 import { findNode } from "./find-node.js";
-import { TEXT, Icon, IconButton, Badge, Rail } from "./ui.js";
+import { TEXT, Icon, IconButton, Badge, Rail, SPACE_ROW, SectionHeader, SectionChevron, SpaceRow, SpaceRowContents } from "./ui.js";
 import { scrollingScrollbar } from "./scrollbar.js";
 import { newTerminalClick } from "./new-terminal.js";
 
-const rowHeight = ({ tree }) => (tree ? 28 : 30);
+const rowHeight = ({ tree }) => (tree ? 28 : SPACE_ROW.height);
 
 // Watches and terminal events handle most changes. Poll visible repositories
 // occasionally to catch edits and commits made outside Herdr.
@@ -438,23 +438,13 @@ export class Spaces {
     const connected = !m || machine?.state === "connected";
     const dragging = this.machineDrag?.name === m;
     const dropTarget = this.machineDrag?.over === m && !dragging;
-    const head = h_flex()
-      .id(`machine-${m ?? "local"}`)
-      .h(26)
-      .flex_none()
-      .px(collapsed ? 2 : 8)
-      .gap(7)
-      .items_center()
-      .text_size(TEXT.caption)
-      .text_color(t.dim)
-      .cursor_pointer()
+    const head = SectionHeader(`machine-${m ?? "local"}`, t, Icon(m ? "server" : "monitor", 13), collapsed)
       .when(dragging, (el) => el.opacity(0.45))
       .when(dropTarget, (el) => el.border_t(2).border_color(t.accent))
       .on_hover((hovered, cx) => {
         this.hoverMachine = hovered ? m ?? null : undefined;
         cx.notify();
       })
-      .hover((s) => s.bg(t.hover))
       .on_mouse_down("left", (_e, cx) => {
         this.machineDrag = { name: m, over: m };
         cx.stop_propagation();
@@ -483,8 +473,7 @@ export class Spaces {
           localStorage.setItem("machines.folded", JSON.stringify([...this.folded]));
         }
         cx.notify();
-      })
-      .child(Icon(m ? "server" : "monitor", 13));
+      });
     if (collapsed) return head.justify_center().tooltip(m ?? "This computer");
     return head
       .child(
@@ -506,7 +495,7 @@ export class Spaces {
       .when(!connected, (el) =>
         el.child(div().size(6).rounded(3).flex_none().bg(t.dim)),
       )
-      .child(Icon(`chevron-${this.folded.has(m) ? "right" : "down"}`, 11));
+      .child(SectionChevron(this.folded.has(m)));
   }
 
   machineAddButton(m, t, shown) {
@@ -646,15 +635,7 @@ export class Spaces {
   row({ w, i, g, tree }, t) {
     // One row is lit: under the lists view, the focused agent beneath takes it.
     const lit = w.active && !this.quiet?.(w);
-    const row = v_flex()
-      .relative()
-      .id(`space-${w.id}`)
-      .px(8)
-      .h(rowHeight({ tree }))
-      .flex_none()
-      .justify_center()
-      .rounded(8)
-      .cursor_pointer()
+    const row = SpaceRow(`space-${w.id}`, rowHeight({ tree }))
       .when(lit, (el) => el.bg(t.selected))
       .when(!lit, (el) => el.hover((s) => s.bg(t.hover)))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
@@ -725,9 +706,7 @@ export class Spaces {
 
   rowTitle(w, g, tree, t) {
     const add = this.hoverSpace === w.id;
-    return h_flex()
-      .gap(9)
-      .items_center()
+    return SpaceRowContents()
       .when(Boolean(tree), (el) => el.when(!this.under, (e) => e.pl(22)).child(Icon("branch", 13).text_color(t.dim)))
       .when(!tree, (el) => el.child(this.avatar(w, t)))
       .child(
@@ -766,7 +745,7 @@ export class Spaces {
     const color = (shared("space.colors") ?? {})[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (AVATAR_COLORS[color] ?? t[color]);
     return h_flex()
-      .size(18)
+      .size(SPACE_ROW.avatar)
       .flex_none()
       .rounded(5)
       .bg(fill)

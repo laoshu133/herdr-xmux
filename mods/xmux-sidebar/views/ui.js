@@ -16,7 +16,8 @@ export const TEXT = {
   body: 13,
 };
 const RADIUS = { small: 4, control: 6, row: 7 };
-export const SIZE = { group: 30, menu: 31, row: 28, icon: 26, iconSmall: 20 };
+export const SIZE = { menu: 31, row: 28, icon: 26, iconSmall: 20 };
+export const SPACE_ROW = { height: 30, padding: 8, gap: 9, avatar: 18 };
 
 export const Icon = (name, size = 14) =>
   svg(`mods/xmux-sidebar/icons/${name}.svg`).size(size).flex_none();
@@ -59,43 +60,64 @@ export function IconButton({ id, icon, label, onClick, iconSize = 15, muted = fa
     .child(Icon(icon, iconSize));
 }
 
-// A section heading in a list. Its chevron and click fold the section.
+export function SectionHeader(id, t, icon, collapsed = false) {
+  return h_flex()
+    .id(id)
+    .h(26)
+    .flex_none()
+    .px(collapsed ? 2 : 8)
+    .gap(7)
+    .items_center()
+    .text_size(TEXT.caption)
+    .text_color(t.dim)
+    .cursor_pointer()
+    .hover((s) => s.bg(t.hover))
+    .child(icon);
+}
+
+export function SectionChevron(folded) {
+  return Icon(folded ? "chevron-right" : "chevron-down", 11);
+}
+
+export function SpaceRow(id, height = SPACE_ROW.height) {
+  return v_flex()
+    .id(id)
+    .relative()
+    .h(height)
+    .flex_none()
+    .px(SPACE_ROW.padding)
+    .justify_center()
+    .rounded(8)
+    .cursor_pointer();
+}
+
+export function SpaceRowContents() {
+  return h_flex().gap(SPACE_ROW.gap).items_center();
+}
+
 export function GroupHeader({
   id,
   label,
   count,
+  icon,
   labelColor,
   folded = false,
-  divided = false,
   action,
   onClick,
 }) {
   const t = theme();
-  return h_flex()
-    .id(id)
-    .h(SIZE.group)
-    .flex_none()
-    .px(8)
-    .gap(6)
-    .items_center()
-    .text_size(TEXT.caption)
-    .text_color(t.muted)
-    .cursor_pointer()
-    .when(divided, (el) => el.mt(4).border_t(1).border_color(t.border))
-    .hover((s) => s.text_color(t.foreground))
-    .on_click((_e, cx) => onClick(cx))
-    .child(Icon(folded ? "chevron-right" : "chevron-down", 12).text_color(t.dim))
-    .child(
-      div()
-        .min_w(0)
-        .truncate()
-        .font_medium()
-        .text_color(labelColor ?? t.muted)
-        .child(label),
-    )
+  const contents = SpaceRowContents()
+    .child(h_flex().size(SPACE_ROW.avatar).flex_none().items_center().justify_center().child(icon))
+    .child(div().min_w(0).truncate().tooltip(label).text_color(labelColor ?? t.muted).child(label))
     .child(Badge(count))
     .child(div().flex_1())
-    .when(Boolean(action), (el) => el.child(action));
+    .when(Boolean(action), (el) => el.child(action))
+    .child(SectionChevron(folded).text_color(t.dim));
+  return SpaceRow(id)
+    .text_size(TEXT.body)
+    .hover((s) => s.bg(t.hover))
+    .on_click((_e, cx) => onClick(cx))
+    .child(contents);
 }
 
 const RAIL_WIDTH = 24;
@@ -114,6 +136,19 @@ export function Rail(kind, mid = 15, { width = RAIL_WIDTH, left = RAIL_LINE_X } 
       el.child(div().absolute().left(left).top(0).h(mid).w(7)
         .border_l(1).border_b(1).border_color(t.input).rounded_bl(6)),
     );
+}
+
+export function SpaceTreeRows(branches, before = [], continues = false) {
+  const nest = (lines, row) => h_flex()
+    .children(lines.map(line => Rail(line)))
+    .child(row.flex_1().min_w(0));
+  return branches.flatMap(([row, ...subs], index) => {
+    const last = index === branches.length - 1 && !continues;
+    return [
+      nest([...before, last ? "└" : "├"], row),
+      ...subs.map(sub => nest([...before, last ? "" : "│"], sub)),
+    ];
+  });
 }
 
 // A popup anchored to its trigger.

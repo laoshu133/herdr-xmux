@@ -5,7 +5,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { agents, focused, nextCommand, theme, setAgentOrder, setShared } from "herdr";
 import { Spaces } from "./spaces.js";
 import { Agents } from "./agents.js";
-import { TEXT, Badge, IconButton, Rail } from "./ui.js";
+import { TEXT, Badge, IconButton, SpaceTreeRows } from "./ui.js";
 
 const TABS = ["spaces", "agents"];
 
@@ -97,7 +97,6 @@ export class Lists {
     const pins = pinned?.members.map((a) => a.address) ?? [];
     order.push(...pins);
     this.spaces.above = () => (pinned ? this.agents.groupRows(pinned, view, t) : []);
-    const nest = (lines, row) => h_flex().children(lines.map((l) => Rail(l))).child(row.flex_1().min_w(0));
     // A space's agents hang from its line; a main space's worktrees come after them,
     // so its line carries on, and a worktree's own agents sit one step further in.
     // Every tab shows: a tab with agents as its agents, any other as itself.
@@ -111,13 +110,10 @@ export class Lists {
       );
       order.push(...items.filter((x) => x.a).map((x) => x.a.address));
       const before = tree ? [tree.startsWith("└") ? "" : "│"] : [];
-      return items.flatMap((x, i) => {
-        const last = i === items.length - 1 && !kids;
-        const [row, ...subs] = x.a
-          ? this.agents.agentWithSubs(x.a, nested, t)
-          : [this.agents.tabRow(w, x.tab, x.tab.id === shownTab, t)];
-        return [nest([...before, last ? "└" : "├"], row), ...subs.map((s) => nest([...before, last ? "" : "│"], s))];
-      });
+      const branches = items.map(x => x.a
+        ? this.agents.agentWithSubs(x.a, nested, t)
+        : [this.agents.tabRow(w, x.tab, x.tab.id === shownTab, t)]);
+      return SpaceTreeRows(branches, before, Boolean(kids));
     };
     // One row lit: a space whose focused agent or tab shows beneath it leaves it to that row.
     this.spaces.quiet = (w) =>

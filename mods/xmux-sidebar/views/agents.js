@@ -16,7 +16,7 @@ import {
   setShared,
   setAgentOrder,
 } from "herdr";
-import { TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption, Rail, RAIL_CENTER_FROM_ROW } from "./ui.js";
+import { TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption, Rail, RAIL_CENTER_FROM_ROW, SPACE_ROW, SpaceTreeRows } from "./ui.js";
 import { scrollingScrollbar } from "./scrollbar.js";
 import { automaticTabTitle, floatingTerminalTitle, tabLead } from "../shared/tab-title.js";
 import { focusedChildPreview, openChildPreview } from "../shared/child-preview.js";
@@ -42,9 +42,7 @@ function title(tab, l) {
   return tab.name === prog && telling ? live : tab.name;
 }
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
-const AGENT_ROW = { padding: 8, icon: 16 };
-const CHILD_ROW = { height: 26, icon: 14, firstIndent: 26, indent: 16 };
-const AGENT_ICON_CENTER = AGENT_ROW.padding + (AGENT_ROW.icon - 1) / 2;
+const CHILD_ROW = { height: 26, icon: 16, firstIndent: 26, indent: 16 };
 const CHILD_ICON_CENTER = (CHILD_ROW.icon - 1) / 2;
 // Core keeps the reported word after Herdr marks the turn as seen.
 function kidStatus(terminal) {
@@ -64,6 +62,7 @@ const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[
 const AGENT_ALIASES = "xmux-sidebar.agent-aliases";
 const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
 const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
+const SECTION_ICON = { done: "check", working: "spinner", idle: "clock" };
 
 const machinePrefix = (address) => address.slice(0, address.lastIndexOf("/") + 1);
 
@@ -305,11 +304,12 @@ export class Agents {
     const k = s.t;
     const st = kidStatus(k);
     const name = k.title ? floatingTerminalTitle(k) : k.name || k.template || k.program?.name || k.address;
+    const height = CHILD_ROW.height;
     const pic = icon(k.program, CHILD_ROW.icon, t.foreground);
     const on = k.address === view.shown;
     return h_flex()
       .id(`sub-${k.address}`)
-      .h(CHILD_ROW.height)
+      .h(height)
       .flex_none()
       .gap(0)
       .items_center()
@@ -326,9 +326,12 @@ export class Agents {
         if (Date.now() >= (this.ignoreTabClickUntil ?? 0)) openChildPreview(k.address);
       })
       .children(
-        s.lines.map((line, depth) => Rail(line, CHILD_ROW.height / 2, depth === 0
-          ? { width: CHILD_ROW.firstIndent, left: AGENT_ICON_CENTER }
-          : { width: CHILD_ROW.indent, left: CHILD_ICON_CENTER })),
+        s.lines.map((line, depth) => {
+          const rail = depth === 0
+            ? { width: CHILD_ROW.firstIndent, left: SPACE_ROW.padding + (SPACE_ROW.avatar - 1) / 2 }
+            : { width: CHILD_ROW.indent, left: CHILD_ICON_CENTER };
+          return Rail(line, height / 2, rail);
+        }),
       )
       .child(
         h_flex()
@@ -337,7 +340,7 @@ export class Agents {
           .min_w(0)
           .h_full()
           .pl(4)
-          .pr(8)
+          .pr(SPACE_ROW.padding)
           .rounded(8)
           .items_center()
           .text_size(12.5)
@@ -413,6 +416,7 @@ export class Agents {
       .flex_1()
       .min_h(0)
       .px(view.collapsed ? 4 : 8)
+      .pb(14)
       .overflow_y_scroll()
       .on_mouse_move((event, cx) => this.moveTabDrag(event, cx))
       .on_mouse_up("left", (event, cx) => this.releaseTabDrag(event, cx))
@@ -575,7 +579,7 @@ export class Agents {
   groupRows(group, view, t) {
     const members = this.folded.has(group.id)
       ? []
-      : group.members.flatMap((a) => this.agentWithSubs(a, view, t));
+      : SpaceTreeRows(group.members.map(a => this.agentWithSubs(a, view, t)));
     return [this.groupHeader(group, view, t), ...members];
   }
 
@@ -587,13 +591,17 @@ export class Agents {
       null,
     );
     const showTop = folded && !view.byPriority && top && top !== "idle";
+    const iconName = group.id === "pinned" ? "pin"
+      : view.byPriority ? (SECTION_ICON[group.status ?? "idle"]) : view.sort.icon;
+    const graphic = group.status === "blocked" ? this.status(t, group, true).size(13)
+      : Icon(iconName, 13).text_color(t[group.status] ?? t.dim);
     return GroupHeader({
       id: group.id,
       label: group.label,
       count: group.members.length,
+      icon: graphic,
       labelColor: t[group.status],
       folded,
-      divided: false,
       action: showTop ? this.status(t, { status: top }, true) : null,
       onClick: (cx) => this.toggleFold(group.id, cx),
     });
@@ -635,7 +643,8 @@ export class Agents {
   }
 
   agentRow(a, alias, subs, view, t) {
-    const pic = icon(a.program, AGENT_ROW.icon, t.foreground);
+    const iconSize = SPACE_ROW.avatar;
+    const pic = icon(a.program, iconSize, t.foreground);
     const hovered = this.hovered === a.address;
     const when = this.since(a);
     const aliasLabel = view.nested ? alias.slice(machinePrefix(alias).length) : alias;
@@ -649,12 +658,12 @@ export class Agents {
     const dragEnabled = Boolean(tab && space);
     const row = h_flex()
       .id(`ag-${a.address}`)
-      .px(AGENT_ROW.padding)
-      .h(30)
+      .px(SPACE_ROW.padding)
+      .h(SPACE_ROW.height)
       .flex_none()
       .rounded(8)
       .items_center()
-      .gap(9)
+      .gap(SPACE_ROW.gap)
       .relative()
       .when(view.preview ? view.preview === a.address : a.focused, (el) => el.bg(t.selected))
       .when(this.tabDrag?.active && this.tabDrag.id === tab?.id, (el) => el.opacity(0.45))
@@ -689,7 +698,7 @@ export class Agents {
             .child(aliasLabel),
         ),
       )
-      .when(subs.length > 0, (el) => el.child(this.foldButton(a, subs, t, view.nested ? RAIL_CENTER_FROM_ROW : 0.5)))
+      .when(subs.length > 0, (el) => el.child(this.foldButton(a, subs, t, RAIL_CENTER_FROM_ROW)))
       .when(hovered, (el) => el.child(this.pinButton(a, t)))
       .when(!hovered && Boolean(when), (el) =>
         el.child(
@@ -721,12 +730,12 @@ export class Agents {
       icon(l?.program, 16, t.dim) ?? (modIcon ? svg(modIcon).size(16).flex_none().text_color(t.dim) : null);
     const row = h_flex()
       .id(`tab-${tab.id}`)
-      .px(8)
-      .h(30)
+      .px(SPACE_ROW.padding)
+      .h(SPACE_ROW.height)
       .flex_none()
       .rounded(6)
       .items_center()
-      .gap(9)
+      .gap(SPACE_ROW.gap)
       .relative()
       .when(lit, (el) => el.bg(t.selected))
       .when(this.tabDrag?.active && this.tabDrag.id === tab.id, (el) => el.opacity(0.45))

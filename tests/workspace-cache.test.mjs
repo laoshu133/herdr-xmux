@@ -707,8 +707,9 @@ test("sidebar children display the Core terminal title and reported state", asyn
   const { floatingTerminalTitle } = await moduleAt(
     "../lib/xmux/tab-title.js", ["floatingTerminalTitle"], { home: () => "/home/me" },
   );
+  const { SPACE_ROW, TEXT } = await moduleAt("../mods/xmux-sidebar/views/ui.js", ["SPACE_ROW", "TEXT"]);
   const { Agents } = await moduleAt("../mods/xmux-sidebar/views/agents.js", ["Agents"], {
-    floatingTerminalTitle, div: () => row, h_flex: () => row,
+    floatingTerminalTitle, SPACE_ROW, TEXT, div: () => row, h_flex: () => row,
   });
   const sidebar = new Agents();
   const statuses = [];
