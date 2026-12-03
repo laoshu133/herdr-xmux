@@ -117,16 +117,19 @@ space on each side and leave the text in the draft.
 | Another Space on the same machine | Absolute path |
 | Another machine | `source-machine:/absolute/path`, using the local `hostname` for a local source |
 
-### Send a task by Agent alias
+### Send a task to an Agent in the sidebar
 
-Hover over the Agent's sidebar number for its stable alias and Core address.
-Aliases use `1` locally and `machine/1` remotely.
+Each space numbers tabs from 1 in tab order. Tabs with multiple terminal
+panes add a pane position, such as `2.1` or `2.2`. Moving a tab updates its number.
+The tooltip above the number shows the Core terminal address on the first line
+and the current pane location on the second. The address is `t19m` locally or
+`machine/t19m` remotely.
+The pane location is `space/1` locally or `machine/space/1` remotely.
+Click the number to copy the terminal address for `hc`.
 
 ```sh
-address=$(jq -er --arg alias 'machine/1' '."xmux-sidebar.agent-aliases"[$alias]' \
-  "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/shared.json") &&
-  hc get --json "$address" | jq -e '.state == "live"' >/dev/null &&
-  hc send "$address" 'Your task'
+hc get t19m
+hc send t19m 'Your task'
 ```
 
 ## GitHub and GitLab

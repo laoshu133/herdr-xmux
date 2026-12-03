@@ -226,6 +226,91 @@ test("sidebar aliases are stable per machine across sorting, exits and reconnect
   assert.equal(assignAgentAliases(updated, list("mi-ber/t26", "m5/t30")), updated);
 });
 
+test("sidebar numbers follow each space's tab positions and distinguish split terminals", async () => {
+  const { agentNumbers } = await moduleAt("../mods/xmux-sidebar/views/agents.js", ["agentNumbers"]);
+  const first = { address: "t19m", space: "ccc-mi", tab: "local-first", tab_index: 1, pane: "p1" };
+  const other = { address: "t17g", space: "other", tab: "other-first", tab_index: 1, pane: "p2" };
+  const split = { address: "m4/t19m", space: "m4/remote", tab: "m4/remote-second", tab_index: 2, pane: "m4/p2" };
+  const panes = [
+    { tab: first.tab, pane: first.pane, terminal: first.address },
+    { tab: other.tab, pane: other.pane, terminal: other.address },
+    { tab: split.tab, pane: "m4/editor", terminal: null },
+    { tab: split.tab, pane: "m4/p1", terminal: "m4/t3" },
+    { tab: split.tab, pane: split.pane, terminal: split.address },
+  ];
+  assert.deepEqual(Object.fromEntries(agentNumbers([split, other, first], panes)), {
+    t19m: "1", t17g: "1", "m4/t19m": "2.2",
+  });
+  const moved = { ...first, tab_index: 4 };
+  assert.equal(agentNumbers([moved, other], panes).get(first.address), "4");
+});
+
+test("the sidebar number confirms a copied terminal address and closes the card after two seconds", async () => {
+  const text = [];
+  const clicks = new Map();
+  const hovers = new Map();
+  const anchors = [];
+  const element = () => {
+    let id;
+    const row = new Proxy({}, { get: (_target, key) => (value, apply) => {
+      if (key === "id") id = value;
+      if (key === "child" && typeof value === "string") text.push(value);
+      if (key === "on_click") clicks.set(id, value);
+      if (key === "on_hover") hovers.set(id, value);
+      if (key === "anchor") anchors.push(value);
+      if (key === "when" && value) apply(row);
+      return row;
+    } });
+    return row;
+  };
+  const { TEXT } = await moduleAt("../mods/xmux-sidebar/views/ui.js", ["TEXT"]);
+  const { Agents } = await moduleAt("../mods/xmux-sidebar/views/agents.js", ["Agents"], {
+    TEXT, div: element, v_flex: element, Popup: { new: element },
+  });
+  const sidebar = new Agents();
+  for (const [address, space_name, number, path] of [
+    ["t19m", "ccc-mi", "1", "ccc-mi/1"],
+    ["m4/t2s", "x-music", "2.1", "m4/x-music/2.1"],
+  ]) {
+    const id = `ag-number-${address}`;
+    const timers = [];
+    const copied = [];
+    const cx = {
+      stop_propagation() {}, notify() {},
+      write_to_clipboard: (value) => copied.push(value),
+      timer: { after: (delay, callback) => timers.push({ delay, callback }) },
+    };
+    const render = () => {
+      text.length = 0;
+      anchors.length = 0;
+      sidebar.numberBadge({ address, space_name }, number, {});
+      return [...text];
+    };
+    const advance = (delay) => {
+      const timer = timers.shift();
+      assert.equal(timer.delay, delay);
+      timer.callback(cx);
+    };
+    assert.deepEqual(render(), [number]);
+    assert.deepEqual(anchors, ["bottom_left"]);
+    hovers.get(id)(true, cx);
+    advance(450);
+    assert.deepEqual(render(), [number, address, path, "Click to copy terminal address"]);
+    clicks.get(id)(null, cx);
+    assert.deepEqual(copied, [address]);
+    assert.deepEqual(render(), [number, "Copied"]);
+    advance(2000);
+    assert.deepEqual(render(), [number]);
+    hovers.get(id)(true, cx);
+    assert.equal(timers.length, 0);
+    hovers.get(id)(false, cx);
+    hovers.get(id)(true, cx);
+    advance(450);
+    assert.deepEqual(render(), [number, address, path, "Click to copy terminal address"]);
+    hovers.get(id)(false, cx);
+  }
+});
+
 test("the sidebar shows a kept child through its own pane and keeps unplaced descendants reachable", async () => {
   const terminal = (address, parent) => ({ address, parent, state: "live" });
   const parent = terminal("parent");

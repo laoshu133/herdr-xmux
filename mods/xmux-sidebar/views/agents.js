@@ -3,7 +3,7 @@
 // A viewed done agent stays in Done until left.
 
 import { div, image, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, HoverCard, Popup } from "gpui-base";
 import {
   agents,
   terminals,
@@ -90,6 +90,38 @@ export function assignAgentAliases(aliases, list) {
     assigned[alias] = address;
   }
   return assigned;
+}
+
+export function agentNumbers(list, allPanes) {
+  const terminalPanes = new Map();
+  for (const pane of allPanes) {
+    if (!pane.terminal) continue;
+    if (!terminalPanes.has(pane.tab)) terminalPanes.set(pane.tab, []);
+    terminalPanes.get(pane.tab).push(pane.pane);
+  }
+  return new Map(list.map((agent) => {
+    const panes = terminalPanes.get(agent.tab) ?? [];
+    const paneIndex = panes.indexOf(agent.pane) + 1;
+    const number = panes.length > 1 && paneIndex > 0
+      ? `${agent.tab_index}.${paneIndex}`
+      : String(agent.tab_index);
+    return [agent.address, number];
+  }));
+}
+
+function agentLocation(agent, number) {
+  return `${machinePrefix(agent.address)}${agent.space_name}/${number}`;
+}
+
+function hintBody(t) {
+  return v_flex().px(9).py(6).gap(2).rounded(6).border_1().border_color(t.border).bg(t.popover);
+}
+
+function locationHint(address, location, detail, t) {
+  return hintBody(t)
+    .child(div().text_size(TEXT.small).text_color(t.foreground).child(address))
+    .child(div().text_size(TEXT.small).text_color(t.foreground).child(location))
+    .child(div().text_size(TEXT.caption).text_color(t.muted).child(detail));
 }
 
 // Herdr's tab.move index is one-based and describes the insertion point after
@@ -458,6 +490,7 @@ export class Agents {
       }
       return parent === terminal.parent ? terminal : { ...terminal, parent };
     });
+    // Keep publishing the stable aliases for scripts that read shared.json.
     const aliases = agentAliasesByAddress(shared(AGENT_ALIASES) ?? {});
     if (unordered.some((a) => !aliases.has(a.address))) {
       cx.timer.after(0, () => {
@@ -493,7 +526,7 @@ export class Agents {
       shown: preview ?? focus?.agent,
       list,
       label,
-      aliases,
+      numbers: agentNumbers(unordered, allPanes),
       groups: this.makeGroups(pinned, rest, groupOf, byPriority, urgency),
     };
   }
@@ -608,21 +641,20 @@ export class Agents {
   }
 
   agentWithSubs(a, view, t) {
-    const alias = view.aliases.get(a.address) ?? "";
-    if (view.collapsed) return [this.railRow(a, alias, t)];
+    const number = view.numbers.get(a.address);
+    if (view.collapsed) return [this.railRow(a, number, t)];
     const subs = this.tree(view.children, a.address);
-    const row = this.agentRow(a, alias, subs, view, t);
+    const row = this.agentRow(a, number, subs, view, t);
     if (this.folded.has(a.address)) return [row];
     return [row, ...subs.map((s) => this.subRow(t, s, view))];
   }
 
-  railRow(a, alias, t) {
+  railRow(a, number, t) {
     const space = spaces().find((item) => item.id === a.space);
     const tab = space?.tabs?.find((item) => item.id === a.tab) ?? { name: a.program?.name || a.address };
     const title = automaticTabTitle(tab, { ...a, terminal: a.address });
-    const where = space ? ` · ${space.machine ?? "Local"}/${space.name}` : "";
-    const label = `${title}${where}${alias ? ` · ${alias}` : ""}`;
-    return h_flex()
+    const location = agentLocation(a, number);
+    const row = h_flex()
       .id(`ag-${a.address}`)
       .relative()
       .h(36)
@@ -631,8 +663,7 @@ export class Agents {
       .items_center()
       .justify_center()
       .cursor_pointer()
-      .accessibility_label(label)
-      .tooltip(label)
+      .accessibility_label(`${title} · ${location} · ${a.address}`)
       .when(a.focused, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
       .on_click(() => run("agent.focus", { terminal: a.address }))
@@ -640,14 +671,85 @@ export class Agents {
       .when(a.status !== "idle", (el) => el.child(
         div().absolute().right(5).bottom(5).size(6).rounded_full().bg(t[a.status] ?? t.dim),
       ));
+    return HoverCard.new(`ag-rail-location-${a.address}`)
+      .anchor("bottom_left")
+      .open_delay(450)
+      .close_delay(100)
+      .trigger(row)
+      .content(locationHint(a.address, location, title, t));
   }
 
-  agentRow(a, alias, subs, view, t) {
+  hoverNumber(address, hovered, cx) {
+    if (!hovered) {
+      if (this.hoveredNumber === address) this.hoveredNumber = null;
+      if (this.numberHint?.address === address && this.numberHint.state !== "copied") {
+        this.numberHint = null;
+        cx.notify();
+      }
+      return;
+    }
+    if (this.hoveredNumber === address) return;
+    this.hoveredNumber = address;
+    if (this.numberHint?.address === address && this.numberHint.state === "copied") return;
+    const hint = { address, state: "pending" };
+    this.numberHint = hint;
+    cx.notify();
+    cx.timer.after(450, (cx) => {
+      if (this.numberHint !== hint) return;
+      hint.state = "open";
+      cx.notify();
+    });
+  }
+
+  copyTerminalAddress(address, cx) {
+    cx.write_to_clipboard(address);
+    const hint = { address, state: "copied" };
+    this.numberHint = hint;
+    cx.notify();
+    cx.timer.after(2000, (cx) => {
+      if (this.numberHint !== hint) return;
+      this.numberHint = null;
+      cx.notify();
+    });
+  }
+
+  numberBadge(a, number, t) {
+    const location = agentLocation(a, number);
+    const trigger = div()
+      .id(`ag-number-${a.address}`)
+      .flex_none()
+      .px(3)
+      .h(18)
+      .flex()
+      .items_center()
+      .text_size(TEXT.badge)
+      .text_color(t.dim)
+      .hover((s) => s.text_color(t.foreground))
+      .cursor_copy()
+      .accessibility_label(`${location} · Copy terminal address ${a.address}`)
+      .on_hover((hovered, cx) => this.hoverNumber(a.address, hovered, cx))
+      .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+      .on_click((_event, cx) => {
+        cx.stop_propagation();
+        this.copyTerminalAddress(a.address, cx);
+      })
+      .child(number);
+    const popup = Popup.new(`ag-location-${a.address}`, trigger).anchor("bottom_left");
+    if (this.numberHint?.address !== a.address) return popup;
+    if (this.numberHint.state === "copied") {
+      return popup.content(hintBody(t).child(div().text_size(TEXT.small).text_color(t.foreground).child("Copied")));
+    }
+    if (this.numberHint.state === "open") {
+      return popup.content(locationHint(a.address, location, "Click to copy terminal address", t));
+    }
+    return popup;
+  }
+
+  agentRow(a, number, subs, view, t) {
     const iconSize = SPACE_ROW.avatar;
     const pic = icon(a.program, iconSize, t.foreground);
     const hovered = this.hovered === a.address;
     const when = this.since(a);
-    const aliasLabel = view.nested ? alias.slice(machinePrefix(alias).length) : alias;
     const tabSpace = spaces().find((candidate) =>
       (candidate.tabs ?? []).some((item) => item.id === a.tab),
     );
@@ -688,16 +790,7 @@ export class Agents {
       )
       .when(Boolean(pic), (el) => el.child(pic))
       .child(this.agentName(a, view, t))
-      .when(Boolean(alias), (el) =>
-        el.child(
-          div()
-            .flex_none()
-            .text_size(TEXT.badge)
-            .text_color(t.dim)
-            .tooltip(`${alias} · ${a.address}`)
-            .child(aliasLabel),
-        ),
-      )
+      .child(this.numberBadge(a, number, t))
       .when(subs.length > 0, (el) => el.child(this.foldButton(a, subs, t, RAIL_CENTER_FROM_ROW)))
       .when(hovered, (el) => el.child(this.pinButton(a, t)))
       .when(!hovered && Boolean(when), (el) =>
