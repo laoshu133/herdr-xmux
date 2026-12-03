@@ -114,7 +114,7 @@ export function GroupHeader({
     .when(Boolean(action), (el) => el.child(action))
     .child(SectionChevron(folded).text_color(t.dim));
   return SpaceRow(id)
-    .text_size(TEXT.body)
+    .text_size(TEXT.caption)
     .hover((s) => s.bg(t.hover))
     .on_click((_e, cx) => onClick(cx))
     .child(contents);
