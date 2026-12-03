@@ -101,12 +101,18 @@ class XmuxChanges extends View {
     this.commitMode = "commit";
     this.commitMenuOpen = false;
     this.commitMenuFocus = cx.focus_handle();
+    this.commitBoxOpen = false;
+    this.commitBoxFocus = cx.focus_handle();
+    this.publishOpen = false;
+    this.publishFocus = cx.focus_handle();
     this.amendToken = 0;
     this.amendLoading = false;
     this.amendHead = null;
     this.typing = false;
-    // Enter makes a new line here; only the button commits.
     this.input = TextareaState.new({ placeholder: "Commit message", rows: 4 });
+    this.input.on("submit", (event, cx) => {
+      if (event.secondary && this.commitBoxOpen) this.commit(cx);
+    });
     this.input.on("change", (_e, cx) => {
       this.message = this.input.value();
       this.messageRevision++;
@@ -146,7 +152,8 @@ class XmuxChanges extends View {
       cx.timer.every(Math.max(1000, duration(settings.refresh.status, STATUS_POLL_MS)), (cx) => {
         // Local file notifications cover normal edits; the slower poll catches
         // missed notifications and external changes to repository metadata.
-        if (!this.on && this.watched && Date.now() - (this.refreshed ?? 0) < 60000) return;
+        if (this.mode !== "sidebar" && !this.on && this.watched &&
+            Date.now() - (this.refreshed ?? 0) < 60000) return;
         this.refresh(cx);
       });
       cx.notify();

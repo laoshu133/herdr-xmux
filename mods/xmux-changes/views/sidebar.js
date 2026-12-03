@@ -90,7 +90,8 @@ export const sidebarMethods = {
             ? this.renderCommit()
             : this.renderHistory()
           : this.renderChanges(),
-      );
+      )
+      .child(this.renderActionBar());
   },
 
   renderHeader() {
@@ -214,37 +215,57 @@ export const sidebarMethods = {
     const limit = this.settings.limits.files;
     if (this.total > limit)
       list.child(Message(`Showing the first ${limit.toLocaleString()} changed files.`));
-    return v_flex().id("changes").flex_1().min_h(0).child(scrollFrame("changes-list", list)).child(this.renderCommitBox());
+    return scrollFrame("changes-list", list);
   },
 
-  renderCommitBox() {
+  openCommitBox(cx) {
+    this.commitBoxOpen = true;
+    cx.notify();
+    cx.timer.after(0, () => { if (this.commitBoxOpen) this.input.focus(); });
+  },
+
+  closeCommitBox() {
+    this.commitBoxOpen = false;
+    this.input.blur();
+  },
+
+  renderActionBar() {
     const t = theme();
-    const hint = this.commitBoxHint();
+    const hint = this.commitBoxOpen ? this.commitBoxHint() : null;
+    const remote = this.remoteOperationButton();
     return v_flex()
-      .id("commit-box")
+      .id("changes-action-bar")
       .flex_none()
-      .p(10)
-      .gap(8)
+      .px(8)
+      .py(5)
+      .gap(6)
       .border_t(1)
       .border_color(t.border)
+      .track_focus(this.commitBoxFocus)
+      .on_key_down((event, cx) => {
+        if (event.key !== "escape" || !this.commitBoxOpen || !this.typing) return;
+        cx.stop_propagation();
+        this.closeCommitBox();
+        cx.notify();
+      })
       .when(Boolean(this.note), (el) =>
         el.child(
           div()
             .text_size(TEXT.small)
             .text_color(t.ansi1)
-            .whitespace_normal()
-            .child(this.note ?? ""),
+            .truncate()
+            .tooltip(this.note)
+            .child(this.note),
         ),
       )
-      .child(
+      .when(this.commitBoxOpen, (el) => el.child(
         TextBox({
           id: "commit-message",
           state: this.input,
           focused: this.typing,
-          label: "Commit message",
+          label: "Commit message (⌘↩ to commit, Escape to collapse)",
         }),
-      )
-      .child(this.renderCommitButton())
+      ))
       .when(Boolean(hint), (el) =>
         el.child(
           div()
@@ -253,7 +274,50 @@ export const sidebarMethods = {
             .whitespace_normal()
             .child(hint ?? ""),
         ),
-      );
+      )
+      .child(h_flex().gap(6).items_center()
+        .child(this.renderCommitButton().flex_1().min_w(0))
+        .when(this.commitBoxOpen, (el) => el.child(IconButton({
+          id: "collapse-commit-box",
+          icon: "close",
+          label: "Collapse commit message",
+          onClick: (cx) => { this.closeCommitBox(); cx.notify(); },
+        })))
+        .when(Boolean(remote), (el) => el.child(remote)));
+  },
+
+  remoteOperationButton() {
+    const action = this.remoteAction;
+    if (!action) return null;
+    const { kind, label, tip } = action;
+    const waiting = { publish: "Publishing…", pull: "Pulling…", push: "Pushing…" }[this.operation];
+    const enabled = Boolean(kind && !this.busy && !this.loading && !this.error);
+    const button = TextButton({
+      id: "changes-remote",
+      label: waiting ?? label,
+      active: enabled,
+      enabled,
+      onClick: kind === "publish" ? undefined : (cx) => this.runRemote(kind, cx),
+    }).h(30).px(9).tooltip(tip);
+    if (kind !== "publish" || !enabled) return button;
+    const branch = this.remoteState.ref.slice("refs/heads/".length);
+    return Menu({
+      id: "publish-branch",
+      open: this.publishOpen,
+      focus: this.publishFocus,
+      anchor: "bottom_right",
+      onOpenChange: (open, cx) => { this.publishOpen = open; cx.notify(); },
+      trigger: button,
+      children: [
+        MenuLabel("Publish branch to"),
+        ...this.remoteState.remotes.map(remote => MenuOption({
+          id: `publish-${remote}`,
+          icon: "external-link",
+          label: `${remote}/${branch}`,
+          onClick: (cx) => this.runRemote("publish", cx, remote),
+        })),
+      ],
+    });
   },
 
   commitBoxHint() {
@@ -268,7 +332,8 @@ export const sidebarMethods = {
   commitButtonLabel() {
     if (this.operation === "commit") return "Committing…";
     if (this.operation === "amend") return "Amending…";
-    return this.commitMode === "amend" ? "Amend" : "Commit";
+    const label = this.commitMode === "amend" ? "Amend" : "Commit";
+    return this.commitBoxOpen ? label : `${label}…`;
   },
 
   renderCommitButton() {
@@ -277,16 +342,20 @@ export const sidebarMethods = {
       id: "commit",
       icon: amend ? "amend" : "commit",
       label: this.commitButtonLabel(),
-      enabled: this.canCommit(),
-      primary: !amend,
-      onClick: (cx) => this.commit(cx),
+      enabled: this.commitBoxOpen ? this.canCommit() : Boolean(this.root && !this.busy),
+      primary: this.commitBoxOpen && !amend && !this.remoteAction?.kind,
+      tip: this.commitBoxOpen && !amend && !this.stagedCount ? "Stage files before committing" : this.commitButtonLabel(),
+      onClick: (cx) => this.commitBoxOpen ? this.commit(cx) : this.openCommitBox(cx),
       menu: this.renderCommitMenu(),
     });
   },
 
   renderCommitMenu() {
     const amend = this.commitMode === "amend";
-    const choose = (mode) => (cx) => this.setCommitMode(mode, cx);
+    const choose = (mode) => (cx) => {
+      this.setCommitMode(mode, cx);
+      if (this.root && !this.busy) this.openCommitBox(cx);
+    };
     const options = [
       MenuOption({
         id: "mode-commit",

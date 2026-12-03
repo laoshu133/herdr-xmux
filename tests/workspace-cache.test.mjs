@@ -44,7 +44,8 @@ test("Git footer reads all status markers from a single worktree scan", async ()
   const exec = async (...args) => {
     calls.push(args);
     if (args[1][0] === "rev-parse") return { code: 0, stdout: "/project\n" };
-    return { code: 0, stdout: ["# branch.oid abcdef0", "# branch.head topic", "# branch.ab +2 -1",
+    return { code: 0, stdout: ["# branch.oid abcdef0", "# branch.head topic",
+      "# branch.upstream origin/topic", "# branch.ab +2 -1",
       "1 MM N... 100644 100644 100644 abc def staged-and-unstaged",
       "u UU N... 100644 100644 100644 100644 abc def abc conflict", "? untracked\nfile", ""].join("\0") };
   };
@@ -61,7 +62,7 @@ test("Git footer reads all status markers from a single worktree scan", async ()
   footer.refresh(cx);
   await Promise.all(jobs);
   assert.deepEqual(footer.status, {
-    branch: "topic", oid: "abcdef0", ahead: 2, behind: 1,
+    branch: "topic", oid: "abcdef0", upstream: "origin/topic", ahead: 2, behind: 1,
     conflicted: true, modified: true, untracked: true,
   });
   assert.equal(calls.length, 2);

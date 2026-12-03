@@ -174,7 +174,7 @@ export function IconButton({
 }
 
 // A small labelled action, for a heading with room to say what it does.
-export function TextButton({ id, icon, label, onClick, active = false }) {
+export function TextButton({ id, icon, label, onClick, active = false, enabled = true }) {
   const t = theme();
   return h_flex()
     .id(id)
@@ -187,12 +187,11 @@ export function TextButton({ id, icon, label, onClick, active = false }) {
     .text_size(TEXT.caption)
     .text_color(active ? t.foreground : t.dim)
     .when(active, (el) => el.bg(t.selected))
-    .cursor_pointer()
-    .hover((s) => s.bg(t.hover).text_color(t.foreground))
-    .on_click((_e, cx) => {
+    .when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)))
+    .when(enabled && Boolean(onClick), (el) => el.on_click((_e, cx) => {
       cx.stop_propagation();
       onClick(cx);
-    })
+    }))
     .when(Boolean(icon), (el) => el.child(Icon(icon, 12)))
     .child(label);
 }
@@ -330,7 +329,7 @@ export function TextBox({ id, state, focused, label, height = 84 }) {
 }
 
 // A primary action and, joined to it, the trigger for choosing another one.
-export function SplitButton({ id, icon, label, enabled, primary = true, onClick, menu }) {
+export function SplitButton({ id, icon, label, enabled, primary = true, tip = label, onClick, menu }) {
   const t = theme();
   const solid = enabled && primary;
   return h_flex()
@@ -354,6 +353,7 @@ export function SplitButton({ id, icon, label, enabled, primary = true, onClick,
         .bg(solid ? t.solid : t.raised)
         .text_color(solid ? t.solid_foreground : enabled ? t.foreground : t.dim)
         .accessibility_label(label)
+        .tooltip(tip)
         .when(enabled, (el) =>
           el
             .cursor_pointer()
@@ -458,6 +458,6 @@ export function MenuOption({ id, icon, label, selected, onClick }) {
     .hover((s) => s.bg(t.hover))
     .on_click((_e, cx) => onClick(cx))
     .child(Icon(icon, 14).text_color(t.muted))
-    .child(div().flex_1().child(label))
+    .child(div().flex_1().min_w(0).truncate().tooltip(label).child(label))
     .when(selected, (el) => el.child(Icon("check", 14)));
 }

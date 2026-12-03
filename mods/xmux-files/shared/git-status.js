@@ -8,12 +8,13 @@ const { roots, scans } = globalThis[Symbol.for("xmux.worktreeStatus.v2")] ??=
 const keyOf = (on, path) => JSON.stringify([on ?? null, path]);
 
 export function parseGitStatus(text) {
-  const status = { branch: null, oid: null, ahead: 0, behind: 0,
+  const status = { branch: null, oid: null, upstream: null, ahead: 0, behind: 0,
     conflicted: false, modified: false, untracked: false };
   const files = new Map();
   for (const record of text.split("\0")) {
     if (record.startsWith("# branch.head ")) status.branch = record.slice(14);
     else if (record.startsWith("# branch.oid ")) status.oid = record.slice(13);
+    else if (record.startsWith("# branch.upstream ")) status.upstream = record.slice(18);
     else if (record.startsWith("# branch.ab ")) {
       const [ahead, behind] = record.slice(12).split(" ");
       status.ahead = Number(ahead) || 0;
@@ -100,7 +101,7 @@ export function readWorktreeStatus(root, on, timer) {
     const result = await exec("git", [
       "--no-optional-locks", "-c", "core.fsmonitor=false",
       "status", "--porcelain=v2", "--branch", "--ahead-behind", "-z", "--no-renames", "--untracked-files=all",
-    ], { cwd: root, on, timeout: 10000 });
+    ], { cwd: root, on, timeout });
     if (result.code === 0) return parseGitStatus(result.stdout);
     if (/not a git repository/i.test(result.stderr)) invalidateGitRoot(root, on);
     throw new Error(result.stderr || "Cannot read Git status");
@@ -122,7 +123,7 @@ export function invalidateWorktreeStatus(root, on, observedAt = Infinity) {
   if (scan && scan.started <= observedAt) scans.delete(key);
 }
 
-export async function readGitStatus(cwd, on) {
-  const root = await resolveGitRoot(cwd, on);
-  return root ? (await readWorktreeStatus(root, on)).status : null;
+export async function readGitStatus(cwd, on, timer) {
+  const root = await resolveGitRoot(cwd, on, timer);
+  return root ? (await readWorktreeStatus(root, on, timer)).status : null;
 }

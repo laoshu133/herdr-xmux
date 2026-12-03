@@ -4,6 +4,7 @@ import { exec, watchFolder, shared, setShared, window } from "herdr";
 import { activeWorkspace, rememberRoot } from "../shared/context.js";
 import { cachedQuery, invalidateQueries } from "../shared/query-cache.js";
 import { invalidateWorktreeStatus, readWorktreeStatus, resolveGitRoot } from "../shared/git-status.js";
+import { readRemoteState, remoteAction, remoteArgs } from "./remotes.js";
 import {
   readStatus,
   readBranchAndRepo,
@@ -51,7 +52,7 @@ export const gitMethods = {
 
   git(args, root = this.root, on = this.on) {
     const command = args.find((a) => !a.startsWith("-"));
-    const read = ["status", "diff", "show", "log", "rev-parse", "merge-base", "rev-list", "symbolic-ref", "remote", "ls-files"].includes(command);
+    const read = ["status", "diff", "show", "log", "rev-parse", "merge-base", "rev-list", "symbolic-ref", "remote", "ls-files", "for-each-ref"].includes(command);
     // Commit hooks may legitimately outlive a read's deadline.
     return exec("git", [...READ_ONLY, ...args], { cwd: root, on, ...(read ? { timeout: 10000 } : {}) });
   },
@@ -122,11 +123,15 @@ export const gitMethods = {
     this.selection = null;
     this.error = null;
     this.note = null;
+    this.remoteState = null;
+    this.remoteAction = null;
+    this.publishOpen = false;
     this.watched = null;
     this.resetCommits();
     if (this.input) {
       this.message = "";
       this.input.set_value("");
+      this.closeCommitBox();
       this.commitMode = "commit";
       this.commitMenuOpen = false;
       this.amendToken++;
@@ -156,7 +161,7 @@ export const gitMethods = {
     if (this.mode === "sidebar") rememberRoot(cwd, root, on);
 
     if (this.mode === "sidebar") {
-      await this.readSidebarState(git, context, cx);
+      await this.readSidebarState(git, scan.status, context, cx);
     } else {
       this.syncSelection(cx);
       if (this.path && !this.diffLoading) this.loadDiff(cx);
@@ -176,16 +181,62 @@ export const gitMethods = {
     this.error = null;
   },
 
-  async readSidebarState(git, context, cx) {
-    const { committed, branch, repo } = await cachedQuery(
-      JSON.stringify(["changes-summary", this.on ?? null, this.root, this.settings.limits.files]), 10000,
-      async () => ({ committed: await readCommitted(git, this.committed, this.settings.limits.files),
-        ...await readBranchAndRepo(git) }));
+  async readSidebarState(git, status, context, cx) {
+    const readRemote = async () => {
+      const state = await readRemoteState(git, status.branch);
+      return { state, action: await remoteAction(git, state, status) };
+    };
+    const [{ committed, branch, repo }, { state, action }] = await Promise.all([
+      cachedQuery(
+        JSON.stringify(["changes-summary", this.on ?? null, this.root, this.settings.limits.files,
+          status.oid, status.upstream, status.ahead, status.behind]), 10000,
+        async () => ({ committed: await readCommitted(git, this.committed, this.settings.limits.files),
+          ...await readBranchAndRepo(git) })),
+      readRemote(),
+    ]);
     if (!this.isCurrent(context)) return;
     this.committed = committed;
     this.branch = branch;
     this.repo = repo;
+    this.remoteState = state;
+    this.remoteAction = action;
+    if (action?.kind !== "publish") this.publishOpen = false;
     if (this.tab === "commit") this.loadCommits(cx);
+  },
+
+  runRemote(kind, cx, remote) {
+    const { root, on, context, remoteState } = this;
+    if (this.remoteAction?.kind !== kind || !remoteState || this.loading || this.busy ||
+        this.error || !this.isCurrent(context)) return;
+    const label = { publish: "Publish", pull: "Pull", push: "Push" }[kind];
+    this.busy = true;
+    this.operation = kind;
+    this.publishOpen = false;
+    this.note = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const git = (args) => this.git(args, root, on);
+        const head = await git(["symbolic-ref", "--quiet", "HEAD"]);
+        if (head.code !== 0 || head.stdout.trim() !== remoteState.ref)
+          throw Error("The checked-out branch changed. Refresh and try again.");
+        const current = await readRemoteState(git, remoteState.ref.slice("refs/heads/".length));
+        if (!this.isCurrent(context)) return;
+        const args = remoteArgs(kind, remoteState, current, remote);
+        const result = await exec("git", args, { cwd: root, on, timeout: 90000 });
+        if (result.code !== 0) throw Error((result.stderr || result.stdout).trim() || "Git returned an error.");
+      } catch (error) {
+        if (this.isCurrent(context)) this.note = `${label} failed: ${error.message}`;
+      } finally {
+        invalidateWorktreeStatus(root, on);
+        this.reload = Date.now();
+        setShared("xmux-changes.reload", { root, on: on ?? null, at: this.reload });
+        this.busy = false;
+        this.operation = null;
+        this.refresh(cx, true);
+        cx.notify();
+      }
+    });
   },
 
   // Remote repositories rely on the poll: watchFolder is local only.
@@ -441,6 +492,7 @@ export const gitMethods = {
           if (this.message === draft) {
             this.message = "";
             this.input.set_value("");
+            this.closeCommitBox();
           }
           this.commitMode = "commit";
           this.amendHead = null;
