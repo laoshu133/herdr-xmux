@@ -66,7 +66,7 @@ export const readMethods = {
           if (this.key !== token) return;
           await this.loadFolder(path, cwd, on, token);
         }
-        await this.loadMarks(cwd, on, token);
+        await this.loadMarks(cwd, on, token, cx.timer);
         if (this.key === token) this.treeError = null;
       } catch (e) {
         if (this.key === token) this.treeError = e.message ?? String(e);
@@ -84,10 +84,10 @@ export const readMethods = {
   },
 
   // Writes nothing under .git, or the folder watch would see its own read and refresh again.
-  async loadMarks(root, on, token) {
-    const top = await resolveGitRoot(root, on);
+  async loadMarks(root, on, token, timer) {
+    const top = await resolveGitRoot(root, on, timer);
     if (this.key !== token) return;
-    const scan = top ? await readWorktreeStatus(top, on) : null;
+    const scan = top ? await readWorktreeStatus(top, on, timer) : null;
     if (this.key !== token) return;
     this.top = top;
     this.marks = scan ? parseStatus(scan.porcelain, top) : {};

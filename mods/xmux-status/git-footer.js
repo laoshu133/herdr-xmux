@@ -29,7 +29,7 @@ export class GitFooter {
     cx.spawn(async (cx) => {
       try {
         const next = await cachedQuery(key, GIT_TTL, () =>
-          readGitStatus(workspace.folder, workspace.machine ?? null));
+          readGitStatus(workspace.folder, workspace.machine ?? null, cx.timer));
         if (key === this.key && JSON.stringify(this.status) !== JSON.stringify(next)) {
           this.status = next;
           cx.notify();

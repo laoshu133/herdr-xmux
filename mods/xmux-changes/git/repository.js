@@ -136,7 +136,7 @@ export const gitMethods = {
   },
 
   async readRepository(cwd, on, context, cx) {
-    const root = await resolveGitRoot(cwd, on);
+    const root = await resolveGitRoot(cwd, on, cx.timer);
     if (!this.isCurrent(context)) return;
     if (!root) throw new Error("Not a Git repository");
     const git = (args) => this.git(args, root, on);
@@ -147,7 +147,7 @@ export const gitMethods = {
       if (this.path && !this.diffLoading && !this.rows.length) this.loadDiff(cx);
       return;
     }
-    const scan = await readWorktreeStatus(root, on);
+    const scan = await readWorktreeStatus(root, on, cx.timer);
     if (!this.isCurrent(context)) return;
     const status = await readStatus(git, scan);
     if (!this.isCurrent(context)) return;

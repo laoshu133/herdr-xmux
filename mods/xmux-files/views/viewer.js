@@ -85,8 +85,8 @@ export const viewerMethods = {
       const git = (args) =>
         exec("git", ["--no-optional-locks", ...args], { cwd: file.root, on: file.on, timeout: 5000 }).catch(() => null);
       let marks = [];
-      const root = await resolveGitRoot(file.root, file.on).catch(() => null);
-      const scan = root ? await readWorktreeStatus(root, file.on).catch(() => null) : null;
+      const root = await resolveGitRoot(file.root, file.on, cx.timer).catch(() => null);
+      const scan = root ? await readWorktreeStatus(root, file.on, cx.timer).catch(() => null) : null;
       const status = scan && file.path.startsWith(root + "/")
         ? scan.files.get(file.path.slice(root.length + 1))
         : undefined;

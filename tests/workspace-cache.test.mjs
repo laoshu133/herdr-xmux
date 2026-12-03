@@ -112,6 +112,39 @@ test("Files, Changes and the status footer share Git scans within one machine an
   assert.equal(calls.length, 4);
 });
 
+test("a live Changes view can expire a Git scan stranded by another view", async () => {
+  const abandoned = deferred();
+  const root = "/worktree-with-abandoned-scan";
+  let reads = 0;
+  const exec = () => ++reads === 1 ? abandoned.promise : { code: 0, stdout: "# branch.head main\0" };
+  const clock = { now: () => 100 };
+  const [files, changes] = await Promise.all(["xmux-files", "xmux-changes"].map((mod) =>
+    moduleAt(`../mods/${mod}/shared/git-status.js`, ["readWorktreeStatus"], { exec }, clock),
+  ));
+  const timers = [];
+  const timer = { after(delay, callback) {
+    const task = { delay, callback, cancel() { this.cancelled = true; } };
+    timers.push(task);
+    return task;
+  } };
+
+  const owner = files.readWorktreeStatus(root, null);
+  const waiting = changes.readWorktreeStatus(root, null, timer);
+  assert.equal(waiting, owner);
+  assert.equal(timers[0].delay, 11000);
+  const failure = assert.rejects(waiting, /Git read timed out/);
+  timers[0].callback();
+  await failure;
+
+  const fresh = await changes.readWorktreeStatus(root, null, timer);
+  assert.equal(fresh.status.branch, "main");
+  assert.equal(timers[1].cancelled, true);
+  abandoned.resolve({ code: 0, stdout: "# branch.head stale\0" });
+  await abandoned.promise;
+  assert.equal(await files.readWorktreeStatus(root, null, timer), fresh);
+  assert.equal(reads, 2);
+});
+
 test("Git footer ignores results for a checkout the user has left", async () => {
   const old = deferred();
   const updates = [];

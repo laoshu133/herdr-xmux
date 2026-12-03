@@ -265,7 +265,7 @@ export class Spaces {
     this.checked[key] = Date.now();
     this.unsure.delete(key);
     try {
-      const info = await readCheckout(cwd, on);
+      const info = await readCheckout(cwd, on, cx.timer);
       this.git[key] = info;
       if (info && !on) this.watch(JSON.parse(info.repo)[1], cx);
     } catch {

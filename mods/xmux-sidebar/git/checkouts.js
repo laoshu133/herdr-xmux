@@ -16,13 +16,13 @@ export const checkoutKey = (space, paneList) =>
 
 // Branch, ahead/behind and repository, or null if this isn't a repository.
 // Throws when Git couldn't be asked, so the caller keeps what it knew.
-export async function readCheckout(cwd, on) {
-  const top = await resolveGitRoot(cwd, on);
+export async function readCheckout(cwd, on, timer) {
+  const top = await resolveGitRoot(cwd, on, timer);
   if (!top) return null;
 
   // The repo's own .git folder names it; a worktree's top differs from it.
   const [{ status }, common] = await Promise.all([
-    readWorktreeStatus(top, on),
+    readWorktreeStatus(top, on, timer),
     exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: top, on }),
   ]);
   if (common.code !== 0) throw new Error("Cannot read repository metadata");
