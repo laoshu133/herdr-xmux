@@ -9,12 +9,12 @@
 // actions/ holds the logic with no drawing, views/ui.js the shared look.
 import { View } from "gpui-kit";
 import { ScrollHandle } from "gpui-base";
-import { shared, setShared, nextCommand, props, notify } from "herdr";
+import { nextCommand, props, notify } from "herdr";
 import { loadSettings } from "./shared/settings.js";
 import { buttons, execute } from "./actions/engine.js";
 import { panelMemoryMethods } from "./views/panel-memory.js";
 import { arrangementMethods } from "./views/arrangement.js";
-import { dragMethods, DRAG_KEY, DRAG_TIMEOUT_MS } from "./views/drags.js";
+import { dragMethods } from "./views/drags.js";
 import { tabBarMethods } from "./views/tab-bar.js";
 import { menuMethods } from "./views/menu.js";
 
@@ -66,14 +66,6 @@ class Tabs extends View {
       /* Ignore malformed saved preferences. */
     }
     if (this.config().mode !== "overflow") {
-      // Synchronization can issue layout commands, so it must not run in render.
-      this.syncPanel();
-      cx.timer.every(300, () => {
-        this.syncPanel();
-        const drag = shared(DRAG_KEY);
-        if (drag?.scope === this.toolbarScope() && Date.now() - drag.at > DRAG_TIMEOUT_MS)
-          setShared(DRAG_KEY, null);
-      });
       cx.spawn(async (cx) => {
         for (;;) this.command(await nextCommand());
       });

@@ -49,8 +49,7 @@ export function FileIcon({ icons, path, dir = false, open = false, color, t, siz
 }
 
 // A folder's first column.
-export function Chevron(open) {
-  const t = theme();
+export function Chevron(open, t = theme()) {
   return div()
     .w(SLOT)
     .flex_none()
@@ -250,8 +249,7 @@ export function GroupHeader({
 // A list row. `depth` indents it, with a guide under each ancestor's chevron;
 // rows touch, so the guides read as one line. `stem` starts an open folder's
 // guide right under its own chevron, so it joins the rows inside.
-export function Row({ id, depth = 0, selected = false, stem = false, onClick }) {
-  const t = theme();
+export function Row({ id, depth = 0, selected = false, stem = false, onClick }, t = theme()) {
   const guide = (level) =>
     div()
       .absolute()
@@ -278,8 +276,7 @@ export function Row({ id, depth = 0, selected = false, stem = false, onClick }) 
     .children(guides);
 }
 
-export function DiffStat({ add, del }) {
-  const t = theme();
+export function DiffStat({ add, del }, t = theme()) {
   return h_flex()
     .flex_none()
     .gap(5)
@@ -288,8 +285,7 @@ export function DiffStat({ add, del }) {
     .when(del > 0, (el) => el.child(div().text_color(t.ansi1).child(`−${del}`)));
 }
 
-export function StatusLetter(status) {
-  const t = theme();
+export function StatusLetter(status, t = theme()) {
   const color = status === "A" ? t.ansi2 : status === "D" || status === "U" ? t.ansi1 : t.blocked;
   return div()
     .w(12)

@@ -22,8 +22,7 @@ export const SPACE_ROW = { height: 30, padding: 8, gap: 9, avatar: 18 };
 export const Icon = (name, size = 14) =>
   svg(`mods/xmux-sidebar/icons/${name}.svg`).size(size).flex_none();
 
-export function Badge(text) {
-  const t = theme();
+export function Badge(text, t = theme()) {
   return div()
     .flex_none()
     .px(5)
@@ -109,7 +108,7 @@ export function GroupHeader({
   const contents = SpaceRowContents()
     .child(h_flex().size(SPACE_ROW.avatar).flex_none().items_center().justify_center().child(icon))
     .child(div().min_w(0).truncate().tooltip(label).text_color(labelColor ?? t.muted).child(label))
-    .child(Badge(count))
+    .child(Badge(count, t))
     .child(div().flex_1())
     .when(Boolean(action), (el) => el.child(action))
     .child(SectionChevron(folded).text_color(t.dim));
@@ -125,8 +124,7 @@ const RAIL_LINE_X = 15.5;
 export const RAIL_CENTER_FROM_ROW = RAIL_LINE_X + 0.5 - RAIL_WIDTH;
 
 // The line on a nested row turns toward its title.
-export function Rail(kind, mid = 15, { width = RAIL_WIDTH, left = RAIL_LINE_X } = {}) {
-  const t = theme();
+export function Rail(kind, t, mid = 15, { width = RAIL_WIDTH, left = RAIL_LINE_X } = {}) {
   return div()
     .relative()
     .w(width)
@@ -138,10 +136,12 @@ export function Rail(kind, mid = 15, { width = RAIL_WIDTH, left = RAIL_LINE_X } 
     );
 }
 
-export function SpaceTreeRows(branches, before = [], continues = false) {
-  const nest = (lines, row) => h_flex()
-    .children(lines.map(line => Rail(line)))
-    .child(row.flex_1().min_w(0));
+export function SpaceTreeRows(branches, t, before = [], continues = false) {
+  const nest = (lines, row) => ({
+    ...row,
+    render: () => h_flex().children(lines.map((line) => Rail(line, t)))
+      .child(row.render().flex_1().min_w(0)),
+  });
   return branches.flatMap(([row, ...subs], index) => {
     const last = index === branches.length - 1 && !continues;
     return [

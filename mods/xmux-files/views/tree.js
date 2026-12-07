@@ -1,6 +1,6 @@
 // The sidebar folder tree.
 import { div } from "gpui-kit";
-import { h_flex, v_flex, Scrollbar } from "gpui-base";
+import { h_flex } from "gpui-base";
 import { panes, shared, spaces, theme } from "herdr";
 import { fileMenuTarget, showFileMenu } from "../shared/file-menu.js";
 import { baseName, holdsChange, TOTAL_ROWS } from "../files/model.js";
@@ -56,12 +56,12 @@ export const treeMethods = {
     this.openFile(file, cx);
   },
 
-  row(relative, name, dir, depth, t) {
+  row(relative, name, dir, depth, t, activeFile) {
     const path = `${this.root}/${relative}`;
     const open = this.folders.has(relative);
     const change = this.marks[path];
     const color = dir ? (holdsChange(this.marks, path) ? t.ansi3 : null) : markColor(change?.mark, t);
-    const selected = !dir && path === this.activeFilePath();
+    const selected = !dir && path === activeFile;
     return h_flex()
       .id(`files-row-${relative}`)
       .h(26)
@@ -100,12 +100,12 @@ export const treeMethods = {
       );
   },
 
-  treeRows(prefix, depth, out, t) {
+  treeRows(prefix, depth, out) {
     for (const entry of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL_ROWS) return;
       const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
-      out.push(this.row(relative, entry.name, entry.dir, depth, t));
-      if (entry.dir && this.folders.has(relative)) this.treeRows(relative, depth + 1, out, t);
+      out.push({ relative, name: entry.name, dir: entry.dir, depth });
+      if (entry.dir && this.folders.has(relative)) this.treeRows(relative, depth + 1, out);
     }
   },
 
@@ -174,16 +174,18 @@ export const treeMethods = {
         ),
     );
     if (failure) root.child(Message(failure, true));
-    const body = v_flex().id("files-list").flex_1().min_h(0).min_w(0).overflow_y_scroll().p(6);
-    if (!this.root) body.child(Message("Select a space to see its files."));
-    else {
-      const rows = [];
-      this.treeRows("", 0, rows, t);
-      if (!rows.length && !this.loading) body.child(Message("This folder is empty."));
-      body.children(rows);
-      if (rows.length >= TOTAL_ROWS) body.child(Message(`Showing the first ${TOTAL_ROWS} rows.`));
+    const rows = [];
+    if (this.root) this.treeRows("", 0, rows);
+    const id = "files-list";
+    if (rows.length) {
+      const activeFile = this.activeFilePath();
+      root.child(this.scrollRows.render(id, rows.map(({ relative, name, dir, depth }) => ({
+        height: 26, render: () => this.row(relative, name, dir, depth, t, activeFile),
+      })), { x: 6, top: 6, bottom: 6 }));
+    } else if (!this.root || !this.loading) {
+      root.child(Message(this.root ? "This folder is empty." : "Select a space to see its files."));
     }
-    root.child(v_flex().relative().flex_1().min_h(0).min_w(0).child(body).child(Scrollbar.vertical("files-list").mode("scrolling").absolute().inset_0()));
+    if (rows.length >= TOTAL_ROWS) root.child(Message(`Showing the first ${TOTAL_ROWS} rows.`));
     return root;
   },
 };

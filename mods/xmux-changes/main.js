@@ -9,6 +9,8 @@
 import { View } from "gpui-kit";
 import { TextareaState } from "gpui-base";
 import { props, shared, setShared, nextCommand, layout, run, notify, closeOverlay, window } from "herdr";
+import { invalidateWorktreeStatus } from "./shared/git-status.js";
+import { ScrollRows } from "./shared/scroll-rows.js";
 import { configureQueries, panelShown } from "./shared/query-cache.js";
 import { loadSettings, duration } from "./shared/settings.js";
 import { followFileIcons } from "./shared/file-icons.js";
@@ -70,7 +72,10 @@ class XmuxChanges extends View {
     this.splitOffset = 0;
     this.diffToken = 0;
     this.resetCommits();
-    if (this.mode === "sidebar") this.initCommitBox(cx);
+    if (this.mode === "sidebar") {
+      this.scrollRows = new ScrollRows();
+      this.initCommitBox(cx);
+    }
 
     cx.timer.every(CONTEXT_POLL_MS, (cx) => this.follow(cx));
     this.applySettings(cx);
@@ -180,15 +185,25 @@ class XmuxChanges extends View {
     return this.diffVisible(tab, sp);
   }
 
+  close() {
+    this.stopWatching();
+  }
+
   follow(cx) {
     const active = window()?.active !== false;
     if (active && this.windowActive === false) this.dirty = true;
     this.windowActive = active;
-    if (!active) return;
-    const shown = this.visible();
+    const shown = active && this.visible();
     const returning = shown && !this.wasVisible;
     this.wasVisible = shown;
-    if (!shown) return;
+    if (!shown) {
+      if (this.repositoryWatch) {
+        invalidateWorktreeStatus(this.root, this.on);
+        this.stopWatching();
+        this.dirty = true;
+      }
+      return;
+    }
     if (this.dirty || (returning && Date.now() - (this.refreshed ?? 0) > 2000)) this.refresh(cx);
     const style = shared("xmux-changes.diff-layout");
     if (style && style !== this.diffLayout) {

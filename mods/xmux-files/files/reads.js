@@ -1,5 +1,5 @@
 // Reading the folder tree, and Git's view of it, for the focused pane's folder.
-import { spaces, panes, focused, exec, watchFolder, window } from "herdr";
+import { spaces, panes, focused, exec, watchFolder } from "herdr";
 import { PER_FOLDER, parseStatus, sortEntries } from "./model.js";
 import { resolveGitRoot, readWorktreeStatus, invalidateWorktreeStatus } from "../shared/git-status.js";
 
@@ -35,17 +35,16 @@ export const readMethods = {
     return (this.place = { cwd: cwd || space?.folder, on, space: space?.id });
   },
 
-  placeKey() {
-    return JSON.stringify(this.location());
-  },
-
-  // A folder's own state is kept, so coming back to it is where you left it.
-  refresh(cx) {
-    const { cwd, on } = this.location();
-    const key = this.placeKey();
+  // A folder's expanded paths are kept when the context changes.
+  refresh(cx, force = false, place) {
+    if (!force && !this.treeVisible()) { this.treeDirty = true; return; }
+    place ??= this.location();
+    const { cwd, on } = place;
+    const key = JSON.stringify(place);
     if (key !== this.key) {
       if (this.key) this.saved.set(this.key, { folders: this.folders });
       const kept = this.saved.get(key);
+      this.stopWatchingTree();
       this.key = key;
       this.root = cwd;
       this.on = on;
@@ -54,82 +53,94 @@ export const readMethods = {
       this.marks = {};
       this.top = null;
       this.treeError = null;
-      this.watch(cx);
+      this.treeRequest = null;
     }
-    if (!cwd || this.loading === key) return;
-    const token = key;
+    if (this.treeVisible()) this.watch(cx);
+    if (!cwd || this.treeRequest) return;
+
+    const request = this.treeRequest = {};
+    const entries = this.entries;
+    this.treeDirty = false;
     this.loading = key;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
         for (const path of ["", ...this.folders]) {
-          if (this.key !== token) return;
-          await this.loadFolder(path, cwd, on, token);
+          if (this.treeRequest !== request || (!force && !this.treeVisible())) return;
+          await this.loadFolder(path, cwd, on, entries, () => this.treeRequest === request);
         }
-        await this.loadMarks(cwd, on, token, cx.timer);
-        if (this.key === token) this.treeError = null;
-      } catch (e) {
-        if (this.key === token) this.treeError = e.message ?? String(e);
+        if (this.treeRequest !== request || (!force && !this.treeVisible())) return;
+        const top = await resolveGitRoot(cwd, on, cx.timer);
+        if (this.treeRequest !== request || (!force && !this.treeVisible())) return;
+        const scan = top ? await readWorktreeStatus(top, on, cx.timer) : null;
+        if (this.treeRequest !== request) return;
+        this.top = top;
+        this.marks = scan ? parseStatus(scan.porcelain, top) : {};
+        this.treeError = null;
+      } catch (error) {
+        if (this.treeRequest === request) this.treeError = error.message ?? String(error);
       } finally {
-        if (this.loading === token) this.loading = null;
-        cx.notify();
+        if (this.treeRequest === request) {
+          this.treeRequest = null;
+          this.loading = null;
+          cx.notify();
+        }
       }
     });
   },
 
-  async loadFolder(path, root, on, token) {
+  async loadFolder(path, root, on, entries, isCurrent) {
     const list = await directory(path ? `${root}/${path}` : root, on);
-    if (this.key !== token) return;
-    this.entries.set(path, sortEntries(list));
+    if (isCurrent()) entries.set(path, sortEntries(list));
   },
 
-  // Writes nothing under .git, or the folder watch would see its own read and refresh again.
-  async loadMarks(root, on, token, timer) {
-    const top = await resolveGitRoot(root, on, timer);
-    if (this.key !== token) return;
-    const scan = top ? await readWorktreeStatus(top, on, timer) : null;
-    if (this.key !== token) return;
-    this.top = top;
-    this.marks = scan ? parseStatus(scan.porcelain, top) : {};
+  stopWatchingTree() {
+    const watcher = this.treeWatcher;
+    this.treeWatcher = null;
+    watcher?.pending?.cancel();
+    watcher?.refresh?.cancel();
   },
 
-  // A local folder says when it changes; another machine's is read on the timer alone.
+  // Local watches invalidate the scan. Remote workspaces use the timer.
   watch(cx) {
-    const { root, on, key } = this;
-    if (on || !root || this.watched === key) return;
-    this.watched = key;
+    const { root, on } = this;
+    if (on || !root || this.treeWatcher) return;
+    const watcher = this.treeWatcher = {};
     cx.spawn(async (cx) => {
       try {
-        while (this.key === key) {
-          await watchFolder(root);
-          if (this.key !== key) break;
+        while (this.treeWatcher === watcher && this.treeVisible()) {
+          watcher.pending = watchFolder(root);
+          await watcher.pending;
+          if (this.treeWatcher !== watcher) break;
           const observedAt = Date.now();
-          const revision = this.treeWatchRevision = (this.treeWatchRevision ?? 0) + 1;
-          cx.timer.after(300, (cx) => {
-            if (this.key !== key || this.treeWatchRevision !== revision) return;
+          watcher.refresh?.cancel();
+          watcher.refresh = cx.timer.after(300, (cx) => {
+            if (this.treeWatcher !== watcher) return;
             invalidateWorktreeStatus(this.top, on, observedAt);
-            if (window()?.active !== false && this.loading !== key) this.refresh(cx);
-            else this.treeDirty = true;
+            this.treeDirty = true;
+            if (this.treeVisible()) this.refresh(cx);
           });
         }
       } catch {
-        // No watcher here: the timer still refreshes.
+        // The timer still refreshes when a watch cannot be installed.
+      } finally {
+        if (this.treeWatcher === watcher) this.treeWatcher = null;
       }
-      if (this.watched === key) this.watched = null;
     });
   },
 
   toggleFolder(path, cx) {
     if (!this.folders.delete(path)) {
       this.folders.add(path);
-      const { root, on, key } = this;
+      const { root, on, entries } = this;
+      const isCurrent = () => this.entries === entries;
       cx.spawn(async (cx) => {
         try {
-          await this.loadFolder(path, root, on, key);
-        } catch (e) {
-          if (this.key === key) this.treeError = e.message ?? String(e);
+          await this.loadFolder(path, root, on, entries, isCurrent);
+        } catch (error) {
+          if (isCurrent()) this.treeError = error.message ?? String(error);
         }
-        cx.notify();
+        if (isCurrent()) cx.notify();
       });
     }
     cx.notify();

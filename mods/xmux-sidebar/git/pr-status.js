@@ -50,7 +50,7 @@ export class PRStatusObserver {
     this.cache = new Map(); // Hosting argument list -> short-lived response cache.
   }
 
-  refresh(places, cx) {
+  refresh(places, cx, visible = () => true) {
     configureQueries(cx);
     this.places = new Map(
       places
@@ -73,27 +73,22 @@ export class PRStatusObserver {
     cx.spawn(async (cx) => {
       try {
         for (const [key, place] of due) {
+          if (!visible()) break;
           if (!this.isCurrent(key, place)) continue;
           this.checked.set(key, { at: Date.now(), branch: place.branch });
+          const previous = this.entries.get(key);
+          let next;
           try {
-            const prs = await this.lookup(place);
-            if (this.isCurrent(key, place)) {
-              this.entries.set(key, { prs, branch: place.branch, updated: Date.now() });
-            }
+            next = { prs: await this.lookup(place), branch: place.branch, updated: Date.now() };
           } catch (error) {
-            if (this.isCurrent(key, place)) {
-              const previous = this.entries.get(key);
-              // Retain last-good status on a network error, but never carry a
-              // previous branch's PR across a branch switch.
-              this.entries.set(key, {
-                prs: previous?.branch === place.branch ? previous.prs : [],
-                branch: place.branch,
-                error: error.message,
-                updated: previous?.updated,
-              });
-            }
+            // Reuse the last successful results for a failed refresh on the same branch.
+            next = { prs: previous?.branch === place.branch ? previous.prs : [],
+              branch: place.branch, error: error.message, updated: previous?.updated };
           }
-          cx.notify();
+          if (!this.isCurrent(key, place)) continue;
+          this.entries.set(key, next);
+          if (visible() && (previous?.branch !== next.branch || previous?.error !== next.error ||
+              JSON.stringify(previous?.prs) !== JSON.stringify(next.prs))) cx.notify();
         }
       } finally {
         this.busy = false;

@@ -14,7 +14,7 @@ export default class WorkspaceStatus extends View {
     this.quickDialog.init();
     this.gitFooter = new GitFooter();
     this.gitFooter.refresh(cx);
-    cx.timer.every(250, (cx) => this.gitFooter.refresh(cx));
+    cx.timer.every(10000, (cx) => this.gitFooter.refresh(cx));
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
@@ -105,14 +105,15 @@ export default class WorkspaceStatus extends View {
 
   crossTab(direction) {
     const ordered = [];
-    for (const space of spaces()) {
+    const allSpaces = spaces();
+    for (const space of allSpaces) {
       for (const tab of space.tabs ?? []) {
         if (!tab.settled) ordered.push({ space, tab });
       }
     }
     if (!ordered.length) return;
 
-    const activeSpace = spaces().find((space) => space.active);
+    const activeSpace = allSpaces.find((space) => space.active);
     const activeTab = activeSpace?.tabs?.find((tab) => tab.active);
     const focus = focused();
     const currentSpaceId = focus?.space ?? activeSpace?.id;

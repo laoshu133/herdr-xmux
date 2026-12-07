@@ -2,10 +2,10 @@
 // each space's tabs and agents under it, and Agents. With `combined: false` in the settings: the
 // two lists one above the other, as two blocks of this mod would draw them.
 import { v_flex, h_flex } from "gpui-base";
-import { agents, focused, nextCommand, theme, setAgentOrder, setShared } from "herdr";
+import { panes, spaces, nextCommand, theme, setAgentOrder, setShared } from "herdr";
 import { Spaces } from "./spaces.js";
 import { Agents } from "./agents.js";
-import { TEXT, Badge, IconButton, SpaceTreeRows } from "./ui.js";
+import { TEXT, Badge, IconButton, SpaceTreeRows, SPACE_ROW } from "./ui.js";
 
 const TABS = ["spaces", "agents"];
 
@@ -13,6 +13,7 @@ export class Lists {
   init(props, cx) {
     this.spaces = new Spaces();
     this.spaces.init(props, cx);
+    this.spaces.prVisible = () => this.tab === "spaces" || !this.spaces.settings.combined;
     this.agents = new Agents();
     this.agents.init(props, cx);
     const saved = localStorage.getItem("lists.tab");
@@ -48,7 +49,9 @@ export class Lists {
     this.spaces.under = null;
     this.spaces.quiet = null;
     this.spaces.above = null;
-    const view = this.agents.readView(cx);
+    const spaceList = spaces();
+    const paneList = panes();
+    const view = this.agents.readView(cx, spaceList, paneList);
     const navigation = {
       tab: this.spaces.settings.combined || collapsed ? this.tab : "spaces",
       order: view.list.map((agent) => agent.address),
@@ -70,7 +73,7 @@ export class Lists {
           id: `rail-${id}`, icon, label, muted: this.tab !== id, onClick: (cx) => this.pick(id, cx),
         }).when(this.tab === id, (el) => el.bg(t.selected)))));
       if (this.tab === "agents") return root.child(this.agents.render(cx, { view, heading: false, expand: false }));
-      return root.child(this.spaces.body(t, true));
+      return root.child(this.spaces.body(t, true, spaceList, paneList));
     }
 
     if (!this.spaces.settings.combined)
@@ -80,7 +83,7 @@ export class Lists {
             .flex_1()
             .min_h(0)
             .child(this.spaces.header(t, collapsed))
-            .child(this.spaces.body(t, collapsed)),
+            .child(this.spaces.body(t, collapsed, spaceList, paneList)),
         )
         .child(v_flex().flex_1().min_h(0).child(this.agents.render(cx, { view })));
 
@@ -91,35 +94,42 @@ export class Lists {
     // their state changes; next-agent keys follow that order.
     const nested = { ...view, sort: { id: "grouped" }, byPriority: false, nested: true };
     const order = [];
-    const all = agents();
+    const agentsByTab = new Map();
+    const focusedSpaces = new Set();
+    for (const agent of view.unordered) {
+      if (!agentsByTab.has(agent.tab)) agentsByTab.set(agent.tab, []);
+      agentsByTab.get(agent.tab).push(agent);
+      if (agent.focused) focusedSpaces.add(agent.space);
+    }
     // Pinned agents go above every space, in the Agents tab's Pinned group.
     const pinned = view.groups.find((g) => g.id === "pinned");
-    const pins = pinned?.members.map((a) => a.address) ?? [];
+    const pins = new Set(pinned?.members.map((a) => a.address));
     order.push(...pins);
     this.spaces.above = () => (pinned ? this.agents.groupRows(pinned, view, t) : []);
     // A space's agents hang from its line; a main space's worktrees come after them,
     // so its line carries on, and a worktree's own agents sit one step further in.
     // Every tab shows: a tab with agents as its agents, any other as itself.
-    const shownTab = view.preview ? null : focused()?.tab;
-    const plain = (tab) => !all.some((a) => a.tab === tab.id);
+    const shownTab = view.preview ? null : view.focus?.tab;
+    const plain = (tab) => !agentsByTab.has(tab.id);
     this.spaces.under = ({ w, tree, kids }) => {
       const items = w.tabs.flatMap((tab) =>
         plain(tab)
           ? tab.settled ? [] : [{ tab }]
-          : all.filter((a) => a.tab === tab.id && !pins.includes(a.address)).map((a) => ({ a })),
+          : agentsByTab.get(tab.id).filter((a) => !pins.has(a.address)).map((a) => ({ a })),
       );
       order.push(...items.filter((x) => x.a).map((x) => x.a.address));
       const before = tree ? [tree.startsWith("└") ? "" : "│"] : [];
       const branches = items.map(x => x.a
         ? this.agents.agentWithSubs(x.a, nested, t)
-        : [this.agents.tabRow(w, x.tab, x.tab.id === shownTab, t)]);
-      return SpaceTreeRows(branches, before, Boolean(kids));
+        : [{ height: SPACE_ROW.height,
+            render: () => this.agents.tabRow(w, x.tab, x.tab.id === shownTab, view, t) }]);
+      return SpaceTreeRows(branches, t, before, Boolean(kids));
     };
     // One row lit: a space whose focused agent or tab shows beneath it leaves it to that row.
     this.spaces.quiet = (w) =>
-      Boolean(view.preview) || all.some((a) => a.space === w.id && a.focused) ||
+      Boolean(view.preview) || focusedSpaces.has(w.id) ||
       w.tabs.some((tab) => tab.id === shownTab && plain(tab));
-    const body = this.spaces.body(t, false);
+    const body = this.spaces.body(t, false, spaceList, paneList);
     setAgentOrder(order);
     return root.child(body);
   }
@@ -144,7 +154,7 @@ export class Lists {
         .on_click((_e, cx) => this.pick(id, cx))
         .child(label)
         // The count badge the group headers use.
-        .when(count !== null, (el) => el.child(Badge(count)));
+        .when(count !== null, (el) => el.child(Badge(count, t)));
     return h_flex()
       .px(8)
       .pt(6)

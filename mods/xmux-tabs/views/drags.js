@@ -93,6 +93,7 @@ export const dragMethods = {
     cx.stop_propagation();
     this.tabDrag = null;
     const point = event.position ?? { x: 0, y: 0 };
+    const pressedAt = Date.now();
     setShared(DRAG_KEY, {
       scope: this.toolbarScope(),
       id: entry.id,
@@ -102,9 +103,19 @@ export const dragMethods = {
       point,
       active: false,
       fromMenu,
-      pressedAt: Date.now(),
-      at: Date.now(),
+      pressedAt,
+      at: pressedAt,
       target: null,
+    });
+    this.expireActionDrag(pressedAt, cx);
+  },
+
+  expireActionDrag(pressedAt, cx) {
+    cx.timer.after(DRAG_TIMEOUT_MS, (cx) => {
+      const drag = shared(DRAG_KEY);
+      if (drag?.pressedAt !== pressedAt || drag.scope !== this.toolbarScope()) return;
+      if (Date.now() - drag.at >= DRAG_TIMEOUT_MS) setShared(DRAG_KEY, null);
+      else this.expireActionDrag(pressedAt, cx);
     });
   },
 

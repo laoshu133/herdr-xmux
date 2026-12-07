@@ -4,11 +4,14 @@ const CLOSED = "xmux.closed-tab";
 
 function snapshots() {
   const current = new Map();
-  const ps = panes();
+  const byTab = new Map();
+  for (const pane of panes()) {
+    const current = byTab.get(pane.tab);
+    if (pane.cwd && (!current || (pane.focused && !current.focused))) byTab.set(pane.tab, pane);
+  }
   for (const space of spaces()) {
     for (const tab of space.tabs ?? []) {
-      const own = ps.filter((pane) => pane.tab === tab.id && pane.cwd);
-      const cwd = (own.find((pane) => pane.focused) ?? own[0])?.cwd;
+      const cwd = byTab.get(tab.id)?.cwd;
       if (cwd) current.set(tab.id, { space, tab, cwd });
     }
   }

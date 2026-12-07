@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 // modules each mod uses; --check detects stale copies without rewriting them.
 const root = new URL("../", import.meta.url);
 const targets = {
+  "scroll-rows.js": ["xmux-sidebar", "xmux-files", "xmux-changes"],
   "child-preview.js": ["xmux-sidebar", "xmux-status"],
   "dialog-titlebar.js": ["xmux-sidebar", "xmux-status", "xmux-quick-dialog"],
   "provider.js": ["xmux-branch-pr", "xmux-branch-issue", "xmux-sidebar"],
@@ -12,7 +13,7 @@ const targets = {
   "merge-request.js": ["xmux-branch-pr", "xmux-sidebar"],
   "hosting.js": ["xmux-branch-pr", "xmux-branch-issue", "xmux-sidebar"],
   "context.js": ["xmux-status", "xmux-tabs", "xmux-sidebar", "xmux-new-menu", "xmux-changes", "xmux-branch-pr", "xmux-branch-issue"],
-  "query-cache.js": ["xmux-changes", "xmux-branch-pr", "xmux-branch-issue", "xmux-sidebar", "xmux-status"],
+  "query-cache.js": ["xmux-files", "xmux-changes", "xmux-branch-pr", "xmux-branch-issue", "xmux-sidebar", "xmux-status"],
   "git-status.js": ["xmux-sidebar", "xmux-status", "xmux-files", "xmux-changes"],
   "code-viewer.js": ["xmux-files", "xmux-changes"],
   "tab-title.js": ["xmux-tabs", "xmux-sidebar", "xmux-quick-dialog", "xmux-files", "xmux-picker"],

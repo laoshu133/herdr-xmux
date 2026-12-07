@@ -17,7 +17,7 @@ import {
   setAgentOrder,
 } from "herdr";
 import { TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption, Rail, RAIL_CENTER_FROM_ROW, SPACE_ROW, SpaceTreeRows } from "./ui.js";
-import { scrollingScrollbar } from "./scrollbar.js";
+import { ScrollRows } from "../shared/scroll-rows.js";
 import { automaticTabTitle, floatingTerminalTitle, tabLead } from "../shared/tab-title.js";
 import { focusedChildPreview, openChildPreview } from "../shared/child-preview.js";
 import { keepChildTerminal, keepDestination, placeKeptTabs } from "./child-preview.js";
@@ -26,8 +26,13 @@ import { narrow, toggleSidebar } from "./chrome.js";
 
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
 
-function lead(tab, all = panes()) {
-  return tabLead(tab, all, focused());
+function indexByTab(panes) {
+  const index = new Map();
+  for (const pane of panes) {
+    if (!index.has(pane.tab)) index.set(pane.tab, []);
+    index.get(pane.tab).push(pane);
+  }
+  return index;
 }
 
 function title(tab, l) {
@@ -190,15 +195,6 @@ function icon(p, size, color) {
     : image(p.icon).w(size).h(size).flex_none();
 }
 
-// What a row calls an agent: its tab's title, or failing that its own.
-function agentLabel() {
-  const tabs = spaces().flatMap((s) => s.tabs);
-  return (a) => {
-    const tab = tabs.find((candidate) => candidate.id === a.tab);
-    return tab ? title(tab, lead(tab)) : a.title || a.program?.name || "";
-  };
-}
-
 // Same group next to each other, so the list reads, and next-agent keys move, in order.
 function gatherGroups(list, groupOf, sortId) {
   const gathered = new Map();
@@ -214,6 +210,7 @@ function gatherGroups(list, groupOf, sortId) {
 
 export class Agents {
   init(_props, cx) {
+    this.scrollRows = new ScrollRows();
     this.sortOpen = false;
     this.sortFocus = cx.focus_handle();
     this.folded = new Set();
@@ -227,7 +224,7 @@ export class Agents {
 
   // Stamps agents whose state changed. Done and idle count as one: looking at a
   // finished agent turns done into idle, and looking isn't the agent doing anything.
-  track(list, now) {
+  track(list, now, cx) {
     let dirty = false;
     for (const a of list) {
       const s = a.status === "done" ? "idle" : a.status;
@@ -240,7 +237,12 @@ export class Agents {
     const listed = new Set(list.map((a) => a.address));
     for (const [k, c] of Object.entries(this.changed))
       if (!listed.has(k) && now - c.at > 30 * 86400000) delete this.changed[k];
-    localStorage.setItem("changed", JSON.stringify(this.changed));
+    if (this.saveChanged) return;
+    this.saveChanged = true;
+    cx.timer.after(0, () => {
+      this.saveChanged = false;
+      localStorage.setItem("changed", JSON.stringify(this.changed));
+    });
   }
 
   setPins(pins) {
@@ -321,13 +323,13 @@ export class Agents {
   }
 
   // Live sub-agents of `addr`, depth first, each with the tree lines in front of it.
-  tree(all, addr, lead = []) {
-    const kids = all.filter((k) => k.parent === addr && k.state === "live");
+  tree(children, addr, lead = [], ancestors = new Set([addr])) {
+    const kids = (children.get(addr) ?? []).filter((child) => !ancestors.has(child.address));
     return kids.flatMap((k, i) => {
       const last = i === kids.length - 1;
       return [
         { t: k, lines: [...lead, last ? "└" : "├"] },
-        ...this.tree(all, k.address, [...lead, last ? "" : "│"]),
+        ...this.tree(children, k.address, [...lead, last ? "" : "│"], new Set([...ancestors, k.address])),
       ];
     });
   }
@@ -362,7 +364,7 @@ export class Agents {
           const rail = depth === 0
             ? { width: CHILD_ROW.firstIndent, left: SPACE_ROW.padding + (SPACE_ROW.avatar - 1) / 2 }
             : { width: CHILD_ROW.indent, left: CHILD_ICON_CENTER };
-          return Rail(line, height / 2, rail);
+          return Rail(line, t, height / 2, rail);
         }),
       )
       .child(
@@ -443,16 +445,9 @@ export class Agents {
       ? view.list.flatMap((a) => this.agentWithSubs(a, view, t))
       : view.groups.flatMap((group) => this.groupRows(group, view, t));
 
-    const list = v_flex()
-      .id("ag-list")
-      .flex_1()
-      .min_h(0)
-      .px(view.collapsed ? 4 : 8)
-      .pb(14)
-      .overflow_y_scroll()
+    const list = this.scrollRows.render("ag-list", rows, { x: view.collapsed ? 4 : 8, bottom: 14 })
       .on_mouse_move((event, cx) => this.moveTabDrag(event, cx))
-      .on_mouse_up("left", (event, cx) => this.releaseTabDrag(event, cx))
-      .children(rows);
+      .on_mouse_up("left", (event, cx) => this.releaseTabDrag(event, cx));
     return v_flex()
       .size_full()
       .min_h(0)
@@ -462,24 +457,29 @@ export class Agents {
       .text_size(TEXT.body)
       .when(!view.collapsed && opts.heading !== false, (el) => el.child(this.heading(view.sort, t)))
       .when(view.list.length === 0 && !view.collapsed, (el) => el.child(this.emptyMessage(t)))
-      .child(v_flex().relative().flex_1().min_h(0).child(list).child(scrollingScrollbar("ag-list")))
+      .child(list)
       .when(view.collapsed && opts.expand !== false, (el) => el.child(this.expandRow(t)));
   }
 
   // ── What to show ──────────────────────────────────────────────────────────
 
   // Everything one render needs: the agents in order, in their groups.
-  readView(cx) {
+  readView(cx, allSpaces = spaces(), allPanes = panes()) {
     const sort = sortOf();
     const all = terminals();
-    const allPanes = panes();
-    placeKeptTabs(spaces(), allPanes, tabMoveIndex);
+    placeKeptTabs(allSpaces, allPanes, tabMoveIndex);
+    const focus = focused();
+    const panesByTab = indexByTab(allPanes);
+    const spaceByID = new Map(allSpaces.map((space) => [space.id, space]));
+    const tabs = new Map(allSpaces.flatMap((space) => space.tabs.map((tab) => [tab.id, { tab, space }])));
     const now = Date.now();
     const unordered = agents();
     const placed = new Set(allPanes.map(pane => pane.terminal));
     const agentAddresses = new Set(unordered.map(agent => agent.address));
     const byAddress = new Map(all.map(terminal => [terminal.address, terminal]));
-    const children = all.filter(terminal => !placed.has(terminal.address)).map(terminal => {
+    const children = new Map();
+    for (const terminal of all) {
+      if (terminal.state !== "live" || placed.has(terminal.address)) continue;
       // A plain kept tab has no agent row. Its unkept descendants can still
       // be reached from the closest agent above it without duplicating the tab.
       let parent = terminal.parent;
@@ -488,8 +488,9 @@ export class Agents {
         seen.add(parent);
         parent = byAddress.get(parent)?.parent;
       }
-      return parent === terminal.parent ? terminal : { ...terminal, parent };
-    });
+      if (!children.has(parent)) children.set(parent, []);
+      children.get(parent).push(terminal);
+    }
     // Keep publishing the stable aliases for scripts that read shared.json.
     const aliases = agentAliasesByAddress(shared(AGENT_ALIASES) ?? {});
     if (unordered.some((a) => !aliases.has(a.address))) {
@@ -499,26 +500,40 @@ export class Agents {
         if (next !== current) setShared(AGENT_ALIASES, next);
       });
     }
-    this.track(unordered, now);
     this.hold(unordered);
     this.prunePins(all);
+    this.track(unordered, now, cx);
 
     const byPriority = sort.id === "priority";
-    const urgency = this.urgencies(unordered, children);
+    const trees = new Map(unordered.map((agent) => [agent.address, this.tree(children, agent.address)]));
+    const urgency = byPriority ? this.urgencies(unordered, trees) : new Map();
     const ordered = byPriority ? this.byUrgency(unordered, urgency) : unordered;
-    const pinned = this.pins.map((p) => ordered.find((a) => a.address === p)).filter(Boolean);
-    const unpinned = ordered.filter((a) => !this.pins.includes(a.address));
+    const orderedByAddress = new Map(ordered.map((agent) => [agent.address, agent]));
+    const pinSet = new Set(this.pins);
+    const pinned = this.pins.map((address) => orderedByAddress.get(address)).filter(Boolean);
+    const unpinned = ordered.filter((agent) => !pinSet.has(agent.address));
 
-    const label = agentLabel();
+    const leadFor = (tab) => tabLead(tab, panesByTab.get(tab.id) ?? [], focus);
+    const label = (agent) => {
+      const entry = tabs.get(agent.tab);
+      return entry ? title(entry.tab, leadFor(entry.tab)) : agent.title || agent.program?.name || "";
+    };
     const groupOf = grouping(sort.id, label);
     const rest = groupOf ? gatherGroups(unpinned, groupOf, sort.id) : unpinned;
     const list = [...pinned, ...rest];
-    const focus = focused();
     const preview = focusedChildPreview(focus);
     return {
       sort,
       count: unordered.length,
-      children,
+      trees,
+      unordered,
+      focus,
+      spaceByID,
+      tabs,
+      panesByTab,
+      leadFor,
+      heads: shared("pane-heads") ?? {},
+      modIcons: shared("mod-icons") ?? {},
       now,
       byPriority,
       collapsed: narrow(),
@@ -532,9 +547,9 @@ export class Agents {
   }
 
   // An agent's urgency is its own or its most urgent sub-agent's.
-  urgencies(list, all) {
+  urgencies(list, trees) {
     const kids = (a) =>
-      this.tree(all, a.address).map((s) => RANK[kidStatus(s.t)] ?? 0);
+      trees.get(a.address).map((s) => RANK[kidStatus(s.t)] ?? 0);
     return new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...kids(a))]));
   }
 
@@ -612,8 +627,8 @@ export class Agents {
   groupRows(group, view, t) {
     const members = this.folded.has(group.id)
       ? []
-      : SpaceTreeRows(group.members.map(a => this.agentWithSubs(a, view, t)));
-    return [this.groupHeader(group, view, t), ...members];
+      : SpaceTreeRows(group.members.map(a => this.agentWithSubs(a, view, t)), t);
+    return [{ height: SPACE_ROW.height, render: () => this.groupHeader(group, view, t) }, ...members];
   }
 
   // Folded, a group's header also says its most urgent state.
@@ -642,16 +657,18 @@ export class Agents {
 
   agentWithSubs(a, view, t) {
     const number = view.numbers.get(a.address);
-    if (view.collapsed) return [this.railRow(a, number, t)];
-    const subs = this.tree(view.children, a.address);
-    const row = this.agentRow(a, number, subs, view, t);
+    if (view.collapsed) return [{ height: 36, render: () => this.railRow(a, number, view, t) }];
+    const subs = view.trees.get(a.address) ?? [];
+    const row = { height: SPACE_ROW.height, render: () => this.agentRow(a, number, subs, view, t) };
     if (this.folded.has(a.address)) return [row];
-    return [row, ...subs.map((s) => this.subRow(t, s, view))];
+    return [row, ...subs.map((sub) => ({
+      height: CHILD_ROW.height, render: () => this.subRow(t, sub, view),
+    }))];
   }
 
-  railRow(a, number, t) {
-    const space = spaces().find((item) => item.id === a.space);
-    const tab = space?.tabs?.find((item) => item.id === a.tab) ?? { name: a.program?.name || a.address };
+  railRow(a, number, view, t) {
+    const space = view.spaceByID.get(a.space);
+    const tab = space?.tabs.find((item) => item.id === a.tab) ?? { name: a.program?.name || a.address };
     const title = automaticTabTitle(tab, { ...a, terminal: a.address });
     const location = agentLocation(a, number);
     const row = h_flex()
@@ -750,11 +767,9 @@ export class Agents {
     const pic = icon(a.program, iconSize, t.foreground);
     const hovered = this.hovered === a.address;
     const when = this.since(a);
-    const tabSpace = spaces().find((candidate) =>
-      (candidate.tabs ?? []).some((item) => item.id === a.tab),
-    );
-    const tab = tabSpace?.tabs?.find((candidate) => candidate.id === a.tab);
-    const space = tabSpace ?? spaces().find((candidate) => candidate.id === a.space);
+    const target = view.tabs.get(a.tab);
+    const tab = target?.tab;
+    const space = target?.space ?? view.spaceByID.get(a.space);
     // An agent row represents its tab whenever it is shown. Make that row
     // draggable too, otherwise tabs containing agents have no tab row.
     const dragEnabled = Boolean(tab && space);
@@ -809,16 +824,15 @@ export class Agents {
   }
 
   // A tab with no agent, under its space in the lists view: its program and its name.
-  tabRow(w, tab, lit, t) {
-    const ps = panes();
-    const tabPanes = ps.filter(pane => pane.tab === tab.id);
+  tabRow(w, tab, lit, view, t) {
+    const tabPanes = view.panesByTab.get(tab.id) ?? [];
     const terminal = tabPanes.length === 1 ? tabPanes[0].terminal : null;
-    const l = tabLead(tab, ps, focused());
+    const l = view.leadFor(tab);
     // The tab's title, as Herdr's tab bar shows it.
-    const name = automaticTabTitle(tab, l, shared("pane-heads")?.[l?.pane]?.title);
+    const name = automaticTabTitle(tab, l, view.heads[l?.pane]?.title);
     const prog = l?.program?.name;
     // A mod's pane runs no program, but the mod may publish an icon, as XMux Tabs reads it.
-    const modIcon = shared("mod-icons")?.[panes().find((p) => p.tab === tab.id && p.mod)?.mod];
+    const modIcon = view.modIcons[tabPanes.find((p) => p.mod)?.mod];
     const pic =
       icon(l?.program, 16, t.dim) ?? (modIcon ? svg(modIcon).size(16).flex_none().text_color(t.dim) : null);
     const row = h_flex()
@@ -1030,10 +1044,10 @@ export class Agents {
     const namesSpace = !view.nested;
     // Keep agent rows on the same title rule as the tab bar. This matters for
     // terminals, file/diff panes, and split tabs whose active pane changes.
-    const tab = spaces().flatMap((s) => s.tabs ?? []).find((candidate) => candidate.id === a.tab);
-    const lead = tab ? tabLead(tab, panes(), focused()) : null;
+    const tab = view.tabs.get(a.tab)?.tab;
+    const lead = tab ? view.leadFor(tab) : null;
     const name = tab
-      ? automaticTabTitle(tab, lead, shared("pane-heads")?.[lead?.pane]?.title)
+      ? automaticTabTitle(tab, lead, view.heads[lead?.pane]?.title)
       : a.title || a.program?.name || "";
     const prog = a.program?.name;
     const idle = a.status === "idle" && !a.focused;

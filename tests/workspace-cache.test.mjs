@@ -51,6 +51,7 @@ test("Git footer reads all status markers from a single worktree scan", async ()
   };
   const { readGitStatus } = await moduleAt("../lib/xmux/git-status.js", ["readGitStatus"], { exec });
   const { GitFooter } = await moduleAt("../mods/xmux-status/git-footer.js", ["GitFooter"], {
+    window: () => ({ active: true }),
     activeWorkspace: () => ({ folder: "/project", machine: "remote", branch: "topic" }),
     readGitStatus,
     peekQuery: () => undefined,
@@ -151,6 +152,7 @@ test("Git footer ignores results for a checkout the user has left", async () => 
   const updates = [];
   let workspace = { id: "a", folder: "/project", machine: "remote", branch: "main" };
   const { GitFooter } = await moduleAt("../mods/xmux-status/git-footer.js", ["GitFooter"], {
+    window: () => ({ active: true }),
     activeWorkspace: () => workspace,
     window: () => ({ active: true }),
     peekQuery: () => undefined,
@@ -179,6 +181,7 @@ test("switching Space renders its cached Git markers and schedules an immediate 
   } });
   const key = JSON.stringify(["status-git", "remote", "/next", "main"]);
   const { GitFooter } = await moduleAt("../mods/xmux-status/git-footer.js", ["GitFooter"], {
+    window: () => ({ active: true }),
     div: () => node, svg: () => node, h_flex: () => node,
     activeWorkspace: () => first,
     peekQuery: (candidate) => candidate === key ? { branch: "main", ahead: 5 } : undefined,
@@ -353,6 +356,7 @@ test("the sidebar shows a kept child through its own pane and keeps unplaced des
   const plain = terminal("plain", "parent");
   const other = terminal("other", "plain");
   const { Agents } = await moduleAt("../mods/xmux-sidebar/views/agents.js", ["Agents"], {
+    ScrollRows: class {},
     agents: () => [parent, kept],
     terminals: () => [parent, kept, grandchild, plain, other],
     panes: () => [parent, kept, plain].map(({ address }) => ({ terminal: address })),
@@ -366,9 +370,9 @@ test("the sidebar shows a kept child through its own pane and keeps unplaced des
   });
   const sidebar = new Agents();
   sidebar.init(null, { focus_handle: () => ({}), timer: { every() {} } });
-  const { children } = sidebar.readView({ timer: { after() {} } });
-  assert.deepEqual(sidebar.tree(children, "parent").map(({ t }) => t.address), ["other"]);
-  assert.deepEqual(sidebar.tree(children, "kept").map(({ t }) => t.address), ["grandchild"]);
+  const { trees } = sidebar.readView({ timer: { after() {} } });
+  assert.deepEqual(trees.get("parent").map(({ t }) => t.address), ["other"]);
+  assert.deepEqual(trees.get("kept").map(({ t }) => t.address), ["grandchild"]);
 });
 
 test("sidebar drops send a kept terminal back only to its original parent", async () => {
@@ -1178,4 +1182,65 @@ test("chat picker defaults to the current space and navigates both columns with 
   assert.equal(picker.chatColumn, "agent");
   key("escape");
   assert.deepEqual(closed, ["dialog"]);
+});
+
+test("Files skips hidden refreshes and discards the first A read after switching A–B–A", async () => {
+  const reads = [];
+  const { readMethods } = await moduleAt("../mods/xmux-files/files/reads.js", ["readMethods"], {
+    PER_FOLDER: 500,
+    exec: (_cmd, args) => new Promise((reply) => reads.push({ folder: args.at(-1), reply })),
+    resolveGitRoot: async () => null,
+    sortEntries: (items) => items,
+  });
+  const tasks = [];
+  const app = Object.assign({}, readMethods, {
+    saved: new Map(),
+    treeVisible: () => false,
+    location: () => ({ cwd: "/a", on: "remote", space: "A" }),
+  });
+  const cx = { spawn: (run) => tasks.push(run(cx)), notify() {}, timer: {} };
+  app.refresh(cx);
+  assert.deepEqual(reads, []);
+  app.treeVisible = () => true;
+  app.refresh(cx);
+  app.refresh(cx, false, { cwd: "/b", on: "remote", space: "B" });
+  app.refresh(cx);
+  assert.deepEqual(reads.map(({ folder }) => folder), ["/a", "/b", "/a"]);
+  reads[2].reply({ code: 0, stdout: "f\0fresh\0" });
+  await tasks[2];
+  for (const read of reads.slice(0, 2)) read.reply({ code: 0, stdout: "f\0stale\0" });
+  await Promise.all(tasks);
+  assert.deepEqual(app.entries.get(""), [{ name: "fresh", dir: false }]);
+  assert.equal(app.loading, null);
+});
+
+test("windowed scroll rows reach later entries and clamp after the list shrinks", async () => {
+  const element = () => {
+    const value = new Proxy({}, { get: () => () => value });
+    return value;
+  };
+  const handle = { viewport_size: () => ({ height: 100 }), offset: () => ({ y: 700 }) };
+  const { ScrollRows } = await moduleAt("../lib/xmux/scroll-rows.js", ["ScrollRows"], {
+    div: element,
+    v_flex: element,
+    ScrollHandle: { new: () => handle },
+    Scrollbar: { vertical: element },
+  });
+  const drawn = [];
+  const rows = Array.from({ length: 50 }, (_, i) => ({
+    height: 20,
+    render() { drawn.push(i); return element(); },
+  }));
+  const view = new ScrollRows();
+  let redraws = 0;
+  const cx = { notify: () => redraws++ };
+  view.sync(cx);
+  view.sync(cx);
+  assert.equal(redraws, 1);
+  view.render("rows", rows);
+  assert(drawn.includes(35));
+  assert(!drawn.includes(0) && !drawn.includes(49));
+  drawn.length = 0;
+  view.render("rows", rows.slice(0, 2));
+  assert.deepEqual(drawn, [0, 1]);
 });

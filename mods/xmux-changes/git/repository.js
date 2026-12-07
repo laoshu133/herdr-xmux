@@ -77,33 +77,40 @@ export const gitMethods = {
     if (force) this.invalidateRepository();
     if (!force && window()?.active === false) { this.dirty = true; return; }
     if (!this.visible()) { this.dirty = true; return; }
-    if (this.loading || this.busy) return;
+    if (this.busy) return;
     const { cwd, on } = this.location();
     const context = this.contextKey();
     if (context !== this.context) this.startNewContext(context);
+    if (this.repositoryRequest) return;
     if (!force && !this.dirty && this.retryAt > Date.now()) return;
     // Selection changes still load from follow(); immutable tabs need no poll.
     if (!force && this.mode === "diff" && ["commit", "patch"].includes(this.scope) && this.root) { this.dirty = false; return; }
     this.dirty = false;
     if (!cwd) return;
 
+    const request = this.repositoryRequest = {};
+    const isCurrent = () => this.repositoryRequest === request && this.isCurrent(context);
     this.loading = true;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        await this.readRepository(cwd, on, context, cx);
+        await this.readRepository(cwd, on, isCurrent, cx);
+        if (!isCurrent()) return;
         this.failures = 0;
         this.retryAt = 0;
         this.refreshed = Date.now();
       } catch (error) {
-        if (this.isCurrent(context)) {
+        if (isCurrent()) {
           this.error = error.message;
           this.failures = (this.failures ?? 0) + 1;
           this.retryAt = Date.now() + Math.min(60000, 5000 * 2 ** Math.min(this.failures - 1, 4));
         }
       } finally {
-        this.loading = false;
-        cx.notify();
+        if (this.repositoryRequest === request) {
+          this.repositoryRequest = null;
+          this.loading = false;
+          cx.notify();
+        }
       }
     });
   },
@@ -111,6 +118,8 @@ export const gitMethods = {
   // Forget everything about the last repository, including diffs still loading.
   startNewContext(context) {
     this.context = context;
+    this.repositoryRequest = null;
+    this.loading = false;
     this.retryAt = 0;
     this.failures = 0;
     this.root = null;
@@ -126,7 +135,7 @@ export const gitMethods = {
     this.remoteState = null;
     this.remoteAction = null;
     this.publishOpen = false;
-    this.watched = null;
+    this.stopWatching();
     this.resetCommits();
     if (this.input) {
       this.message = "";
@@ -140,9 +149,9 @@ export const gitMethods = {
     }
   },
 
-  async readRepository(cwd, on, context, cx) {
+  async readRepository(cwd, on, isCurrent, cx) {
     const root = await resolveGitRoot(cwd, on, cx.timer);
-    if (!this.isCurrent(context)) return;
+    if (!isCurrent()) return;
     if (!root) throw new Error("Not a Git repository");
     const git = (args) => this.git(args, root, on);
     if (this.mode === "diff" && ["commit", "patch"].includes(this.scope)) {
@@ -153,15 +162,15 @@ export const gitMethods = {
       return;
     }
     const scan = await readWorktreeStatus(root, on, cx.timer);
-    if (!this.isCurrent(context)) return;
+    if (!isCurrent()) return;
     const status = await readStatus(git, scan);
-    if (!this.isCurrent(context)) return;
+    if (!isCurrent()) return;
     this.storeStatus(root, on, status);
     this.watch(root, cx);
     if (this.mode === "sidebar") rememberRoot(cwd, root, on);
 
     if (this.mode === "sidebar") {
-      await this.readSidebarState(git, scan.status, context, cx);
+      await this.readSidebarState(git, scan.status, isCurrent, cx);
     } else {
       this.syncSelection(cx);
       if (this.path && !this.diffLoading) this.loadDiff(cx);
@@ -181,7 +190,7 @@ export const gitMethods = {
     this.error = null;
   },
 
-  async readSidebarState(git, status, context, cx) {
+  async readSidebarState(git, status, isCurrent, cx) {
     const readRemote = async () => {
       const state = await readRemoteState(git, status.branch);
       return { state, action: await remoteAction(git, state, status) };
@@ -194,7 +203,7 @@ export const gitMethods = {
           ...await readBranchAndRepo(git) })),
       readRemote(),
     ]);
-    if (!this.isCurrent(context)) return;
+    if (!isCurrent()) return;
     this.committed = committed;
     this.branch = branch;
     this.repo = repo;
@@ -239,27 +248,39 @@ export const gitMethods = {
     });
   },
 
+  stopWatching() {
+    const watch = this.repositoryWatch;
+    this.repositoryWatch = null;
+    this.watched = null;
+    watch?.pending?.cancel();
+    watch?.refresh?.cancel();
+  },
+
   // Remote repositories rely on the poll: watchFolder is local only.
   watch(root, cx) {
-    if (this.on || this.watched === root) return;
+    if (this.on || this.watched === root || !this.visible() || window()?.active === false) return;
+    this.stopWatching();
+    const watch = this.repositoryWatch = {};
     this.watched = root;
     cx.spawn(async (cx) => {
       try {
-        while (this.watched === root) {
-          await watchFolder(root);
-          if (this.watched !== root) break;
+        while (this.repositoryWatch === watch) {
+          watch.pending = watchFolder(root);
+          await watch.pending;
+          if (this.repositoryWatch !== watch) break;
           const observedAt = Date.now();
-          const revision = this.watchRevision = (this.watchRevision ?? 0) + 1;
-          cx.timer.after(300, (cx) => {
-            if (this.watched !== root || revision !== this.watchRevision) return;
-            // Hidden/busy panels remember the event and refresh on return.
+          watch.refresh?.cancel();
+          watch.refresh = cx.timer.after(300, (cx) => {
+            if (this.repositoryWatch !== watch) return;
             this.dirty = true;
             invalidateWorktreeStatus(root, null, observedAt);
             if (this.visible() && window()?.active !== false) this.refresh(cx);
           });
         }
       } catch {
-        if (this.watched === root) this.watched = null;
+        // The fallback timer also covers folders that cannot be watched.
+      } finally {
+        if (this.repositoryWatch === watch) this.stopWatching();
       }
     });
   },

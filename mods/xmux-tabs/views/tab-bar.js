@@ -58,8 +58,7 @@ export const tabBarMethods = {
     });
   },
 
-  tabIcon(tab, ps, t) {
-    const mine = ps.filter((p) => p.tab === tab.id);
+  tabIcon(mine, modIcons, t) {
     const program = (mine.find((p) => p.program?.agent) ?? mine[0])?.program;
     if (program?.icon) {
       return program.tint
@@ -67,15 +66,15 @@ export const tabBarMethods = {
         : image(program.icon).size(14);
     }
     // Mod panes carry no program, but a mod may publish an icon for itself.
-    const modIcon = shared("mod-icons")?.[mine.find((p) => p.mod)?.mod];
+    const modIcon = modIcons[mine.find((p) => p.mod)?.mod];
     return modIcon ? svg(modIcon).size(14).text_color(t.muted) : null;
   },
 
-  tabItem(tab, space, ps, t) {
-    const icon = this.tabIcon(tab, ps, t);
+  tabItem(tab, space, ps, current, heads, modIcons, t) {
+    const icon = this.tabIcon(ps, modIcons, t);
     const drag = this.tabDrag;
-    const lead = tabLead(tab, ps, focused());
-    const label = automaticTabTitle(tab, lead, shared("pane-heads")?.[lead?.pane]?.title);
+    const lead = tabLead(tab, ps, current);
+    const label = automaticTabTitle(tab, lead, heads[lead?.pane]?.title);
     const showClose = tab.active || this.hoveredTab === tab.id;
     return h_flex()
       .id(`tab-${tab.id}`)
@@ -185,8 +184,17 @@ export const tabBarMethods = {
       .child(div().min_w(0).truncate().child(drag.label));
   },
 
-  render() {
+  render(cx) {
     if (this.config().mode === "overflow") return this.renderOverflow();
+    // Read these during render so Herdr invalidates the view when they change.
+    const root = layout();
+    const space = spaces().find((entry) => entry.active);
+    this.queuePanelSync(root, space, cx);
+    const toolbarDrag = this.actionDrag();
+    if (toolbarDrag?.fromMenu && toolbarDrag.pressedAt !== this.overflowDragExpiry) {
+      this.overflowDragExpiry = toolbarDrag.pressedAt;
+      this.expireActionDrag(toolbarDrag.pressedAt, cx);
+    }
     const t = theme();
     const bar = h_flex()
       .id("xmux-tabs-root")
@@ -197,7 +205,7 @@ export const tabBarMethods = {
       .min_h(BAR_HEIGHT)
       .max_h(BAR_HEIGHT)
       .min_w(0)
-      .pl(tabBarInset(layout(), window(), settings().zoom))
+      .pl(tabBarInset(root, window(), settings().zoom))
       .pr(10)
       .pt(BAR_PADDING / 2)
       .gap(TAB_GAP)
@@ -224,7 +232,7 @@ export const tabBarMethods = {
       .on_hover((hovered, cx) => {
         if (!hovered) this.cancelDrags(cx);
       })
-      .child(this.renderTabList(t))
+      .child(this.renderTabList(t, space))
       .child(this.renderToolbar(t));
     if (window()?.buttons) bar.children(this.windowButtons());
     const preview = this.dragPreview(t);
@@ -232,10 +240,17 @@ export const tabBarMethods = {
     return bar;
   },
 
-  renderTabList(t) {
-    const space = spaces().find((s) => s.active);
+  renderTabList(t, space) {
     const tabs = space?.tabs ?? [];
-    const ps = panes();
+    const panesByTab = new Map();
+    for (const pane of panes()) {
+      const group = panesByTab.get(pane.tab) ?? [];
+      group.push(pane);
+      panesByTab.set(pane.tab, group);
+    }
+    const current = focused();
+    const heads = shared("pane-heads") ?? {};
+    const modIcons = shared("mod-icons") ?? {};
     const active = tabs.findIndex((tab) => tab.active);
     const pending = shared("xmux.pending-append");
     const created =
@@ -256,7 +271,7 @@ export const tabBarMethods = {
       .gap(TAB_GAP)
       .overflow_x_scroll()
       .track_scroll(this.tabScroll)
-      .children(tabs.map((tab) => this.tabItem(tab, space, ps, t)))
+      .children(tabs.map((tab) => this.tabItem(tab, space, panesByTab.get(tab.id) ?? [], current, heads, modIcons, t)))
       .child(this.newTabButton(tabs));
   },
 

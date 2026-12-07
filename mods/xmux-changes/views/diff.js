@@ -418,15 +418,16 @@ export const diffMethods = {
   },
 
   renderDiffRows(split) {
-    let columns = [this.rows];
-    if (split) {
-      const paired = this.pairedRows ?? [];
-      columns = ["left", "right"].map((side) => paired.map((row) => row.kind === "pair"
+    const paired = this.pairedRows;
+    if (split && this.splitSource !== paired) {
+      this.splitSource = paired;
+      this.splitColumns = ["left", "right"].map((side) => (paired ?? []).map((row) => row.kind === "pair"
         ? { ...(row[side] ?? { text: "", kind: " " }),
           old: side === "left" ? row.left?.old : undefined,
           next: side === "right" ? row.right?.next : undefined }
         : row));
     }
+    const columns = split && this.rows.length ? this.splitColumns ?? [[], []] : [this.rows];
     return CodeRows({ id: `diff-${this.context}-${this.path}-${this.scope}-${this.diffLayout}`,
       columns, font: codeFont(), size: codeSize() });
   },

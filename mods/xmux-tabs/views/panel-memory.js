@@ -5,6 +5,27 @@ import { find } from "../actions/engine.js";
 export const panelMemoryMethods = {
   // ── Per-space panel memory ───────────────────────────────────────────────
 
+  queuePanelSync(root, space, cx) {
+    const memory = this.config().rememberPanels;
+    if (!memory || !space) return;
+    const panel = find(root, memory.container);
+    const body = find(root, memory.stack);
+    const signature = JSON.stringify([space.id, panel?.hidden, body?.active]);
+    if (signature === this.panelSignature) return;
+    this.panelSignature = signature;
+    this.panelTimer?.cancel();
+    this.panelTimer = cx.timer.after(0, (cx) => {
+      this.panelTimer = null;
+      this.syncPanel();
+      if (this.pending) {
+        this.panelTimer = cx.timer.after(Math.max(0, this.pending.until - Date.now() + 1), () => {
+          this.panelTimer = null;
+          this.syncPanel();
+        });
+      }
+    });
+  },
+
   syncPanel() {
     const memory = this.config().rememberPanels;
     if (!memory) return;

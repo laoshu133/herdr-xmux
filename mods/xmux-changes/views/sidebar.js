@@ -7,6 +7,7 @@ import { fileTree } from "../shared/file-tree.js";
 import { fileMenuTarget, showFileMenu } from "../shared/file-menu.js";
 import {
   TEXT,
+  SIZE,
   SPIN_MS,
   codeFont,
   FileIcon,
@@ -191,31 +192,25 @@ export const sidebarMethods = {
   },
 
   renderChanges() {
-    const list = v_flex().id("changes-list").flex_1().min_h(0).overflow_y_scroll().p(6);
-    if (this.error) return scrollFrame("changes-list", list.child(Message(this.error, true)));
+    const id = "changes-list";
+    if (this.error) return Message(this.error, true);
     const conflicts = this.files.filter((f) => f.conflict);
     const unstaged = this.files.filter((f) => f.unstaged && !f.conflict);
     const staged = this.files.filter((f) => f.staged);
     const committed = this.committed?.total ? this.committed : null;
-    if (!conflicts.length && !unstaged.length && !staged.length && !committed)
-      list.child(Message(this.loading || !this.root ? "Loading changes…" : "No changes"));
-    this.groupsDrawn = 0;
-    this.addGroup(list, "conflict", "Conflicts", conflicts);
-    this.addGroup(list, "staged", "Staged", staged);
-    this.addGroup(list, "unstaged", "Unstaged", unstaged);
-    if (committed)
-      this.addGroup(
-        list,
-        "committed",
-        "Committed",
-        committed.files,
-        `not on ${committed.name}`,
-        committed.total,
-      );
+    const rows = [];
+    const t = theme();
+    this.addGroup(rows, t, "conflict", "Conflicts", conflicts);
+    this.addGroup(rows, t, "staged", "Staged", staged);
+    this.addGroup(rows, t, "unstaged", "Unstaged", unstaged);
+    if (committed) this.addGroup(rows, t, "committed", "Committed", committed.files,
+      `not on ${committed.name}`, committed.total);
+    if (!rows.length) return Message(this.loading || !this.root ? "Loading changes…" : "No changes");
     const limit = this.settings.limits.files;
-    if (this.total > limit)
-      list.child(Message(`Showing the first ${limit.toLocaleString()} changed files.`));
-    return scrollFrame("changes-list", list);
+    const list = this.scrollRows.render(id, rows, { x: 6, top: 6, bottom: 6 });
+    const body = v_flex().flex_1().min_h(0).child(list);
+    if (this.total > limit) body.child(Message(`Showing the first ${limit.toLocaleString()} changed files.`));
+    return body;
   },
 
   openCommitBox(cx) {
@@ -390,22 +385,24 @@ export const sidebarMethods = {
     });
   },
 
-  addGroup(list, scope, label, files, detail, count = files.length) {
+  addGroup(rows, t, scope, label, files, detail, count = files.length) {
     if (!files.length) return;
     const collapsed = this.collapsed.has(scope);
     const bulk = {
       unstaged: { action: "stage", icon: "plus", label: "Stage all" },
       staged: { action: "unstage", icon: "minus", label: "Unstage all" },
     }[scope];
-    list.child(
-      GroupHeader({
-        id: `group-${scope}`,
+    const divided = rows.length > 0;
+    const id = `group-${scope}`;
+    rows.push({ height: SIZE.group + (divided ? 4 : 0),
+      render: () => GroupHeader({
+        id,
         label,
         count,
         detail,
         danger: scope === "conflict",
         collapsed,
-        divided: this.groupsDrawn++ > 0,
+        divided,
         action:
           bulk &&
           TextButton({
@@ -416,32 +413,32 @@ export const sidebarMethods = {
           }),
         onClick: (cx) => this.toggleGroup(scope, cx),
       }),
-    );
-    if (collapsed) return;
-    this.addRows(list, scope, files);
+    });
+    if (!collapsed) rows.push(...this.changeRows(scope, files, t));
   },
 
   // A group's files, flat or nested as chosen in the options menu.
   addRows(list, scope, files) {
-    if (this.view === "flat") {
-      for (const file of files) list.child(this.fileRow(file, scope, 0));
-      return;
-    }
-    const closed = new Set(
-      [...this.closed]
-        .filter((key) => key.startsWith(`${scope}:`))
-        .map((key) => key.slice(scope.length + 1)),
-    );
-    for (const row of fileTree(files, (file) => file.path, closed))
-      list.child(
-        row.kind === "folder"
-          ? this.folderRow(row, scope, closed.has(row.path))
-          : this.fileRow(row.file, scope, row.depth),
-      );
+    for (const row of this.changeRows(scope, files)) list.child(row.render());
   },
 
-  folderRow(row, scope, closed) {
-    const t = theme();
+  changeRows(scope, files, t = theme()) {
+    const describeFile = (file, depth) => ({
+      height: SIZE.row,
+      render: () => this.fileRow(file, scope, depth, t),
+    });
+    if (this.view === "flat") return files.map((file) => describeFile(file, 0));
+    const closed = new Set(
+      [...this.closed].filter((key) => key.startsWith(`${scope}:`))
+        .map((key) => key.slice(scope.length + 1)),
+    );
+    return fileTree(files, (file) => file.path, closed).map((row) => row.kind === "folder" ? {
+      height: SIZE.row,
+      render: () => this.folderRow(row, scope, closed.has(row.path), t),
+    } : describeFile(row.file, row.depth));
+  },
+
+  folderRow(row, scope, closed, t) {
     const key = `${scope}:${row.path}`;
     return Row({
       id: `folder-${key}`,
@@ -452,16 +449,15 @@ export const sidebarMethods = {
         else this.closed.add(key);
         cx.notify();
       },
-    })
-      .child(Chevron(!closed))
+    }, t)
+      .child(Chevron(!closed, t))
       .when(Boolean(this.fileIcons), (el) =>
         el.child(FileIcon({ icons: this.fileIcons, path: `${this.root}/${row.path}`, dir: true, open: !closed, t })),
       )
       .child(div().flex_1().min_w(0).truncate().child(row.name));
   },
 
-  fileRow(file, scope, depth) {
-    const t = theme();
+  fileRow(file, scope, depth, t = theme()) {
     const parts = file.path.split("/");
     const name = parts.pop();
     const tree = this.view === "tree";
@@ -479,7 +475,7 @@ export const sidebarMethods = {
       depth,
       selected: open?.path === file.path && open?.scope === scope,
       onClick: (cx) => this.pick(file, scope, cx),
-    }).on_mouse_down("right", (_e, cx) => {
+    }, t).on_mouse_down("right", (_e, cx) => {
       cx.stop_propagation();
       showFileMenu(fileMenuTarget({ path: `${this.root}/${file.path}`, root: this.root, on: this.on }, {
         space: this.diffSpace, changed: ["staged", "unstaged", "conflict"].includes(scope), staged: scope === "staged",
@@ -508,7 +504,7 @@ export const sidebarMethods = {
       row.child(
         div().flex_none().text_size(TEXT.caption).text_color(t.ansi1).child(file.conflictKind),
       );
-    else row.child(DiffStat(stats)).child(StatusLetter(status));
+    else row.child(DiffStat(stats, t)).child(StatusLetter(status, t));
     if (scope === "unstaged")
       row.child(
         IconButton({

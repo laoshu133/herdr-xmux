@@ -15,7 +15,7 @@ import { View } from "gpui-kit";
 import { activeWorkspace, workspaceKey } from "./shared/context.js";
 import { configureQueries, panelShown } from "./shared/query-cache.js";
 import { InputState, TextareaState } from "gpui-base";
-import { nextCommand, layout, readTextFile, appHome } from "herdr";
+import { nextCommand, layout, readTextFile, appHome, window } from "herdr";
 import { duration } from "./shared/settings.js";
 import { loadPRSettings, PR_HOSTING_DEFAULTS } from "./shared/pr-settings.js";
 import { savedMethods } from "./state/saved.js";
@@ -155,7 +155,7 @@ class PullRequests extends View {
         this.notice = null;
         cx.notify();
       }
-      if (!panelShown(layout(), "xmux-branch-pr")) return;
+      if (window()?.active === false || !panelShown(layout(), "xmux-branch-pr")) return;
       const sp = activeWorkspace();
       const key = workspaceKey(sp);
       if (key !== this.spaceKey) this.changeSpace(sp, key, cx);

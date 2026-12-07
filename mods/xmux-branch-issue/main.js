@@ -15,7 +15,7 @@ import { View } from "gpui-kit";
 import { activeWorkspace, workspaceKey } from "./shared/context.js";
 import { configureQueries, panelShown } from "./shared/query-cache.js";
 import { InputState, TextareaState } from "gpui-base";
-import { nextCommand, layout } from "herdr";
+import { nextCommand, layout, window } from "herdr";
 import { loadSettings, duration } from "./shared/settings.js";
 import { savedMethods } from "./state/saved.js";
 import { discoveryMethods } from "./provider/discovery.js";
@@ -133,7 +133,7 @@ class ProviderIssues extends View {
         this.notice = null;
         cx.notify();
       }
-      if (!panelShown(layout(), "xmux-branch-issue")) return;
+      if (window()?.active === false || !panelShown(layout(), "xmux-branch-issue")) return;
       const sp = activeWorkspace();
       const key = workspaceKey(sp);
       if (key !== this.spaceKey) this.changeSpace(sp, key, cx);

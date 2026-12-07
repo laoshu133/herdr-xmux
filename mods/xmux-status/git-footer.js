@@ -22,7 +22,7 @@ export class GitFooter {
       this.status = key ? peekQuery(key) : undefined;
       cx.notify();
     }
-    if (!key || (!changed && window()?.active === false) ||
+    if (!key || window()?.active === false ||
         this.pending.has(key) || peekQuery(key, GIT_TTL) !== undefined) return;
 
     this.pending.add(key);
@@ -47,7 +47,10 @@ export class GitFooter {
 
   render(space, t, cx) {
     const key = gitKey(space);
-    if (key !== this.key && !this.refreshScheduled) {
+    const active = window()?.active !== false;
+    const refocused = active && this.windowActive === false;
+    this.windowActive = active;
+    if (active && (key !== this.key || refocused) && !this.refreshScheduled) {
       this.refreshScheduled = true;
       // Space changes cause a render before the periodic refresh runs.
       cx.timer.after(0, (cx) => {

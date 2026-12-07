@@ -14,8 +14,17 @@ function spaceColor(t, p) {
   return c.startsWith("#") ? c : (MARK[c] ?? t[c]);
 }
 
-function tabTargets(w, ctx, all, ps, current, heads) {
-  const mine = all.filter((a) => a.tab === ctx.id);
+function groupBy(items, key) {
+  const groups = new Map();
+  for (const item of items) {
+    const id = key(item);
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(item);
+  }
+  return groups;
+}
+
+function tabTargets(w, ctx, mine, ps, current, heads) {
   const lead = tabLead(ctx, ps, current);
   const title = automaticTabTitle(ctx, lead, heads[lead?.pane]?.title);
   const tab = { kind: "ctx", w, ctx, mine, title, id: ctx.id };
@@ -35,10 +44,15 @@ export default class Picker extends View {
     this.input = InputState.new({ placeholder: "Go to a tab, space or agent…" });
     this.input.on("change", (_e, cx) => {
       this.filter = this.input.value();
-      this.at = this.filter ? Math.max(0, this.rows().filter(r => r.kind !== "head").findIndex(r => r.kind === "ctx")) : 0;
+      this.resetSelection = true;
       cx.notify();
     });
-    this.input.on("submit", (_e, cx) => this.go(this.rows().filter(r => r.kind !== "head")[this.at], cx));
+    this.input.on("submit", (_e, cx) => {
+      const target = this.resetSelection
+        ? this.rows().find((row) => row.kind === "ctx")
+        : this.pickable?.[this.at];
+      this.go(target, cx);
+    });
     this.input.focus();
     cx.timer.after(600, () => this.input.focus());
     this.at = null;
@@ -69,21 +83,27 @@ export default class Picker extends View {
 
   rows() {
     const f = this.filter.toLowerCase();
-    const all = agents();
-    const ps = panes();
+    const agentsByTab = groupBy(agents(), (agent) => agent.tab);
+    const panesByTab = groupBy(panes(), (pane) => pane.tab);
     const current = focused();
     const heads = shared("pane-heads") ?? {};
-    const live = terminals().filter((x) => x.state === "live");
-    const teamOf = (addrs) => {
-      let n = 0;
-      const walk = (a) => live.filter((x) => x.parent === a).forEach((k) => (n++, walk(k.address)));
-      addrs.forEach(walk);
-      return n;
+    const children = groupBy(terminals().filter((terminal) => terminal.state === "live"),
+      (terminal) => terminal.parent);
+    const sizes = new Map();
+    const teamSize = (address, seen = new Set()) => {
+      if (seen.has(address)) return 0;
+      if (sizes.has(address)) return sizes.get(address);
+      seen.add(address);
+      const size = (children.get(address) ?? []).reduce((sum, child) =>
+        sum + 1 + teamSize(child.address, seen), 0);
+      seen.delete(address);
+      sizes.set(address, size);
+      return size;
     };
     const groups = spaces().map((w) => {
       const label = `${w.machine ?? this.localHost}/${w.name}`;
       const ctxs = w.tabs
-        .flatMap((ctx) => tabTargets(w, ctx, all, ps, current, heads))
+        .flatMap((ctx) => tabTargets(w, ctx, agentsByTab.get(ctx.id) ?? [], panesByTab.get(ctx.id) ?? [], current, heads))
         .filter((c) => !f || [label, c.title, c.ctx.name, ...c.mine.map((a) => a.program?.name ?? "")].join(" ").toLowerCase().includes(f));
       return { w, label, ctxs };
     });
@@ -93,7 +113,7 @@ export default class Picker extends View {
     const out = [];
     const add = (p) => {
       out.push({ kind: "head", w: p.w, label: p.label });
-      for (const c of p.ctxs) out.push({ ...c, team: teamOf(c.mine.map((a) => a.address)) });
+      for (const c of p.ctxs) out.push({ ...c, team: c.mine.reduce((sum, agent) => sum + teamSize(agent.address), 0) });
     };
     busy.forEach(add);
     if (quiet.length) {
@@ -109,7 +129,7 @@ export default class Picker extends View {
   go(r, cx) {
     if (!r) return;
     if (r.kind === "earlier") {
-      this.at = this.rows().filter(r => r.kind !== "head").findIndex(r => r.kind === "earlier");
+      this.at = this.pickable.indexOf(r);
       this.showEarlier = !this.showEarlier;
       this.input.focus();
       cx.notify();
@@ -130,7 +150,11 @@ export default class Picker extends View {
   render() {
     const t = theme();
     const rows = this.rows();
-    const pickable = rows.filter((r) => r.kind !== "head");
+    const pickable = this.pickable = rows.filter((r) => r.kind !== "head");
+    if (this.resetSelection) {
+      this.resetSelection = false;
+      this.at = this.filter ? Math.max(0, pickable.findIndex((r) => r.kind === "ctx")) : 0;
+    }
     // Opens on where you are.
     if (this.at === null) this.at = Math.max(0, pickable.findIndex((r) => r.kind === "ctx" && r.w.active && r.ctx.active));
     this.at = Math.min(this.at, pickable.length - 1);
@@ -264,7 +288,9 @@ export default class Picker extends View {
         v_flex()
           .id("pk-list")
           .on_size_change((size, cx) => {
-            this.listHeight = size.height / settings().zoom;
+            const height = size.height / settings().zoom;
+            if (height === this.listHeight) return;
+            this.listHeight = height;
             cx.notify();
           })
           .h(Math.min(320, total))

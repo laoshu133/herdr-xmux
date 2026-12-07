@@ -13,8 +13,10 @@
 // files/model.js says what the data means; views/ui.js holds every look.
 import { View } from "gpui-kit";
 import { Select } from "./views/ui.js";
-import { appHome, exec, hc, nextCommand, props, setShared, shared, spaces, readTextFile, writeTextFile, window } from "herdr";
+import { appHome, exec, hc, layout, nextCommand, props, setShared, shared, spaces, readTextFile, writeTextFile, window } from "herdr";
 import { invalidateWorktreeStatus } from "./shared/git-status.js";
+import { ScrollRows } from "./shared/scroll-rows.js";
+import { panelShown } from "./shared/query-cache.js";
 import { loadSettings, duration } from "./shared/settings.js";
 import { followFileIcons } from "./shared/file-icons.js";
 import { readMethods } from "./files/reads.js";
@@ -110,6 +112,7 @@ class XmuxFiles extends View {
   }
 
   initSidebar(cx) {
+    this.scrollRows = new ScrollRows();
     this.startedAt = Date.now();
     this.saved = new Map();
     this.entries = new Map();
@@ -123,27 +126,40 @@ class XmuxFiles extends View {
       for (const problem of problems) console.warn(`xmux-files mod.json settings: ${problem}`);
       this.findEditors(cx, Array.isArray(settings.editors) ? settings.editors : []);
       cx.timer.every(Math.max(1000, duration(settings.refresh.tree, 10000)), (cx) => {
-        if (window()?.active !== false) this.refresh(cx);
+        if (this.treeVisible()) this.refresh(cx);
       });
     });
     cx.spawn(async (cx) => {
       for (;;) if ((await nextCommand()) === "refresh") {
         invalidateWorktreeStatus(this.top, this.on);
-        this.refresh(cx);
+        this.refresh(cx, true);
       }
     });
   }
 
+  treeVisible() {
+    return window()?.active !== false && panelShown(layout(), "xmux-files");
+  }
+
+  close() {
+    this.stopWatchingTree();
+  }
+
   // Keeps up with the focused pane and tabs closing.
   follow(cx) {
-    const active = window()?.active !== false;
-    const refocused = active && this.windowActive === false;
-    this.windowActive = active;
-    const next = active ? this.placeKey() : this.key;
-    if (active && (refocused || this.treeDirty || next !== this.key) && this.loading !== next) {
-      this.treeDirty = false;
-      this.refresh(cx);
+    const visible = this.treeVisible();
+    const returning = visible && !this.treeWasVisible;
+    if (!visible && this.treeWasVisible) {
+      this.stopWatchingTree();
+      this.treeRequest = null;
+      this.loading = null;
+      this.treeDirty = true;
     }
+    this.treeWasVisible = visible;
+    if (!visible) return;
+    const place = this.location();
+    const next = JSON.stringify(place);
+    if (returning || this.treeDirty || next !== this.key) this.refresh(cx, false, place);
     this.pruneViewers();
   }
 
