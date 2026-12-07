@@ -1,4 +1,6 @@
 // What the folder, Git and editors say, as plain data. No drawing and no side effects.
+import { isImage } from "../shared/image-format.js";
+export { isImage };
 export const PER_FOLDER = 500;
 export const TOTAL_ROWS = 5000;
 export const MAX_CHARS = 400000;
@@ -35,8 +37,7 @@ const extOf = (path) => {
   const name = baseName(path);
   return name.includes(".") ? name.split(".").pop().toLowerCase() : "";
 };
-const IMAGES = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"]);
-export const isImage = (path) => IMAGES.has(extOf(path));
+
 export const isMarkdown = (path) => ["md", "markdown"].includes(extOf(path));
 export const isSvg = (path) => extOf(path) === "svg";
 

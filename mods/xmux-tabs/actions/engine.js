@@ -1,5 +1,6 @@
 // What a toolbar button does: run a command, or show and hide a panel.
 import { layout, run } from "herdr";
+import { rememberPanel } from "../shared/panel-preferences.js";
 
 export function find(node, id) {
   if (node?.id === id) return node;
@@ -41,7 +42,9 @@ function togglePanel(action) {
   const stack = find(root, action.stack);
   if (!panel || !stack?.children?.some((child) => child.id === action.target))
     throw Error("Panel action references a missing container, stack, or child");
-  if (isActive(action, root)) return run("layout.hide", { id: action.container });
+  const closing = isActive(action, root);
+  rememberPanel(root, action.container, action.stack, closing ? null : action.target);
+  if (closing) return run("layout.hide", { id: action.container });
   run("layout.select", { stack: action.stack, child: action.target });
   return run("layout.show", { id: action.container });
 }

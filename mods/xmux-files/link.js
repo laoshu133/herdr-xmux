@@ -1,8 +1,7 @@
-import { exec, hc, notify, readTextFile, spaces } from "herdr";
+import { exec, notify, spaces } from "herdr";
 import { openFilePreview } from "./actions/open.js";
 import { isImage, parentOf, viewable } from "./files/model.js";
-import { MAX_IMAGE, mb, probeImage } from "./preview/images.js";
-import { sshTarget } from "./preview/machines.js";
+import { readPreviewImage, readPreviewText } from "./shared/preview-cache.js";
 
 const PATH_TIMEOUT = 5000;
 const LEGACY_DIAGNOSTIC_SUFFIX = /:\d+(?::\d+)?\.?$/;
@@ -45,16 +44,11 @@ function passFile(link, on, problem) {
 }
 
 async function previewProblem(file) {
-  if (!isImage(file.path)) return viewable(await readTextFile(file.path, { on: file.on })).problem;
-
-  if (file.on) {
-    const result = await hc(["machine", "ls", "--json"]);
-    const target = sshTarget(result.stdout, file.on);
-    if (target.error) return target.error;
+  if (isImage(file.path)) {
+    await readPreviewImage(file, null, PATH_TIMEOUT);
+    return;
   }
-  const probe = await probeImage(exec, { ...file, timeout: PATH_TIMEOUT });
-  if (probe.error) return probe.error;
-  if (probe.size > MAX_IMAGE) return "Image exceeds the " + mb(MAX_IMAGE) + " MB preview limit";
+  return viewable((await readPreviewText(file, null, PATH_TIMEOUT)).text).problem;
 }
 
 export async function handleLink({ link, source }) {

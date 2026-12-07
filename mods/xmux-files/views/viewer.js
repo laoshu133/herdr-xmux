@@ -2,7 +2,7 @@
 // belongs in the code editor it can open.
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex, Scrollbar } from "gpui-base";
-import { exec, layout, panes, readTextFile, setShared, shared, theme } from "herdr";
+import { exec, layout, panes, setShared, shared, theme } from "herdr";
 import {
   baseName,
   buildRows,
@@ -24,6 +24,7 @@ import { viewerEntries } from "../actions/open.js";
 import { foundEditors } from "../actions/outside.js";
 import { readWorktreeStatus, resolveGitRoot } from "../shared/git-status.js";
 import { fileIcon, isLight } from "../shared/file-icons.js";
+import { readPreviewImage, readPreviewText, retainPreview } from "../shared/preview-cache.js";
 import { TEXT, FileIcon, Markdown, Message, MenuButton, TextButton, codeFont, codeSize } from "./ui.js";
 
 
@@ -56,10 +57,14 @@ export const viewerMethods = {
     if (!this.viewerVisible()) return;
     const file = this.viewerEntry()?.file ?? this.viewerFile;
     if (!file) return;
-    if (file.path !== this.file?.path) {
+    if (file.path !== this.file?.path || file.on !== this.file?.on) {
       this.file = file;
       this.text = undefined;
+      this.textPreviewPath = null;
       this.problem = null;
+      this.imageShown = null;
+      this.imageDoc = null;
+      this.markdownShown = new Map();
       this.code?.release();
       this.code = null;
       this.hunks = [];
@@ -71,6 +76,8 @@ export const viewerMethods = {
       this.readHunks(cx);
       cx.notify();
     }
+    retainPreview(this.imageShown);
+    for (const image of this.markdownShown?.values() ?? []) retainPreview(image.path);
     this.renderMermaid(cx);
     this.publishHead();
   },
@@ -116,19 +123,21 @@ export const viewerMethods = {
     cx.spawn(async (cx) => {
       let shown;
       try {
-        shown = viewable(await readTextFile(file.path, { on: file.on }));
-      } catch {
-        shown = { problem: "This file can't be shown: it's too large, or can't be read." };
+        const preview = await readPreviewText(file, this.textPreviewPath);
+        shown = preview.text === undefined ? preview : { ...viewable(preview.text), path: preview.path };
+      } catch (error) {
+        shown = { problem: error?.message ?? "Cannot read this file." };
       }
       this.reading = false;
-      if (this.file?.path !== file.path) return;
+      if (this.file !== file) { this.readFile(cx); return; }
       if (isSvg(file.path) && this.markdownView() !== "code") return;
+      this.textPreviewPath = shown.path ?? null;
       if (shown.problem) {
         this.problem = shown.problem;
         this.text = undefined;
         this.code?.release();
         this.code = null;
-      } else if (shown.text !== this.text) {
+      } else if (shown.text !== undefined && shown.text !== this.text) {
         this.problem = null;
         this.text = shown.text;
         this.syncCodeState(file, shown.text);
@@ -251,9 +260,9 @@ export const viewerMethods = {
     this.readingImage = true;
     if (!this.imageShown) this.imageDoc = { phase: "loading" };
     cx.spawn(async (cx) => {
-      const result = await this.imageLoader.load(file).catch((error) => ({ error: error.message }));
+      const result = await readPreviewImage(file, this.imageDoc).catch((error) => ({ error: error.message }));
       this.readingImage = false;
-      if (this.file?.path !== file.path) return;
+      if (this.file !== file) { this.readFile(cx); return; }
       if (isSvg(file.path) && this.markdownView() === "code") return;
       const changed = result.path !== this.imageShown || result.error !== this.problem;
       if (changed) {
@@ -386,7 +395,8 @@ export const viewerMethods = {
       if (this.markdownCopying.has(path)) continue;
       this.markdownCopying.add(path);
       cx.spawn(async (cx) => {
-        const result = await this.imageLoader.load({ path, on: file.on }).catch((error) => ({ error: error.message }));
+        const result = await readPreviewImage({ path, on: file.on }, this.markdownShown.get(path))
+          .catch((error) => ({ error: error.message }));
         this.markdownCopying.delete(path);
         if (this.file?.path !== file.path || this.file?.on !== file.on) return;
         if (JSON.stringify(this.markdownShown.get(path)) !== JSON.stringify(result)) {

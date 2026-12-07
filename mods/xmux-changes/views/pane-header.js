@@ -3,7 +3,8 @@
 // A layout turns it on with { "header": { "content": { "mod": "xmux-changes" } } }.
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, shared } from "herdr";
+import { panes, props, run, theme, home, shared, setShared } from "herdr";
+import { imageDiffActions } from "./image-diff.js";
 
 function programIcon(program, size, color) {
   if (!program?.icon) return null;
@@ -70,6 +71,7 @@ export const paneHeaderMethods = {
       .child(
         div()
           .flex_none()
+          .when(Boolean(head?.imagePreview), (el) => el.flex_shrink_1().min_w(0))
           .truncate()
           .max_w(260)
           .font_medium()
@@ -79,6 +81,7 @@ export const paneHeaderMethods = {
       .child(
         div()
           .flex_1()
+          .min_w(0)
           .truncate()
           .text_color(t.dim)
           .child(head?.detail ?? shortFolder(p.cwd)),
@@ -117,7 +120,7 @@ export const paneHeaderMethods = {
       .when(p.status === "done", (el) => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
       .when(Boolean(this.hovered), (el) =>
         el
-          .when(p.mod === "xmux-changes", (el) => el.child(this.FullFileButton()))
+          .when(p.mod === "xmux-changes" && !head?.imageDiff, (el) => el.child(this.FullFileButton()))
           .child(
             this.paneButton(t, `ph-r-${pane}`, "split-right", "pane.split", {
               direction: "right",
@@ -134,6 +137,9 @@ export const paneHeaderMethods = {
             this.paneButton(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane }),
           )
           .child(this.paneButton(t, `ph-x-${pane}`, "close", "pane.close", { pane })),
-      );
+      )
+      .when(p.mod === "xmux-changes" && Boolean(head?.imagePreview), (el) =>
+        el.children(imageDiffActions(head.imagePreview, () =>
+          setShared("xmux-changes.image-refresh", { tab: p.tab, at: Date.now() }))));
   },
 };

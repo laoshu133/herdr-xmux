@@ -74,7 +74,10 @@ export const gitMethods = {
   },
 
   refresh(cx, force = false) {
-    if (force) this.invalidateRepository();
+    if (force) {
+      this.invalidateRepository();
+      this.textLimitSelection = null;
+    }
     if (!force && window()?.active === false) { this.dirty = true; return; }
     if (!this.visible()) { this.dirty = true; return; }
     if (this.busy) return;
@@ -127,8 +130,12 @@ export const gitMethods = {
     this.committed = null;
     this.path = null;
     this.rows = [];
+    this.imageSides = null;
+    this.freshContent = null;
+    this.textLimitSelection = null;
     this.closed = new Set();
     this.diffToken++;
+    this.diffLoading = false;
     this.selection = null;
     this.error = null;
     this.note = null;

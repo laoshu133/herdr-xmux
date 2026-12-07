@@ -158,6 +158,12 @@ export const filesMethods = {
         del: file.deletions,
         patch: file.patch ?? null,
         warning: file.warning,
+        previousPath: file.previous_filename,
+        before: pr.diffBaseSha ?? pr.baseRefOid,
+        mergeBase: !pr.diffBaseSha,
+        after: pr.headRefOid,
+        added: file.status === "added",
+        removed: file.status === "removed" || file.status === "deleted",
       },
       at: Date.now(),
     };

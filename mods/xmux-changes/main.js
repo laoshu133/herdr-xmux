@@ -14,7 +14,10 @@ import { ScrollRows } from "./shared/scroll-rows.js";
 import { configureQueries, panelShown } from "./shared/query-cache.js";
 import { loadSettings, duration } from "./shared/settings.js";
 import { followFileIcons } from "./shared/file-icons.js";
-import { panelCommands } from "./panel.js";
+import { rememberPanel } from "./shared/panel-preferences.js";
+import { retainPreview } from "./shared/preview-cache.js";
+import { isImage } from "./shared/image-format.js";
+import { panelCommands, panelPath } from "./panel.js";
 import { gitMethods } from "./git/repository.js";
 import { sidebarMethods } from "./views/sidebar.js";
 import { diffMethods } from "./views/diff.js";
@@ -47,6 +50,7 @@ class XmuxChanges extends View {
     configureQueries(cx);
     this.mode = p.mode ?? "sidebar";
     this.diffSpace = p.space;
+    this.imageRefreshAt = shared("xmux-changes.image-refresh")?.at;
     this.source = p.source;
     this.settings = DEFAULT_SETTINGS;
     this.restoreDiffSelection(p);
@@ -91,8 +95,17 @@ class XmuxChanges extends View {
     cx.spawn(async () => {
       try {
         const { settings } = await loadSettings("xmux-changes", DEFAULT_SETTINGS);
-        const commands = panelCommands(layout(), "xmux-changes", settings.panel.toggle);
-        if (commands) for (const [name, args] of commands) run(name, args);
+        const root = layout();
+        const commands = panelCommands(root, "xmux-changes", settings.panel.toggle);
+        if (commands) {
+          const path = panelPath(root, "xmux-changes");
+          const stack = path.find((node) => node.id === "panel-body");
+          const child = stack && path[path.indexOf(stack) + 1];
+          if (child && path.some((node) => node.id === "panel"))
+            rememberPanel(root, "panel", stack.id,
+              commands.some(([name]) => name === "layout.hide") ? null : child.id);
+          for (const [name, args] of commands) run(name, args);
+        }
         else notify({ title: "XMux Changes isn't in this layout" });
       } finally {
         closeOverlay(overlay);
@@ -214,7 +227,14 @@ class XmuxChanges extends View {
     if (this.contextKey() !== this.context) this.refresh(cx);
     if (this.mode === "diff") {
       this.syncSelection(cx);
-      if (this.root && this.path && this.shownFull !== this.fullFile()) this.loadDiff(cx);
+      const refresh = shared("xmux-changes.image-refresh");
+      if (refresh && refresh.at !== this.imageRefreshAt && this.root && isImage(this.path ?? "") &&
+          refresh.tab === this.diffTab()) {
+        this.imageRefreshAt = refresh.at;
+        this.loadDiff(cx, true);
+      }
+      for (const side of this.imageSides ?? []) retainPreview(side.path);
+      if (this.root && this.path && !this.imageSides && this.shownFull !== this.fullFile()) this.loadDiff(cx);
       this.publishHead();
     }
     const reload = shared("xmux-changes.reload");

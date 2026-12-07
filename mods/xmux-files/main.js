@@ -13,7 +13,7 @@
 // files/model.js says what the data means; views/ui.js holds every look.
 import { View } from "gpui-kit";
 import { Select } from "./views/ui.js";
-import { appHome, exec, hc, layout, nextCommand, props, setShared, shared, spaces, readTextFile, writeTextFile, window } from "herdr";
+import { appHome, exec, layout, nextCommand, props, setShared, shared, spaces, readTextFile, writeTextFile, window } from "herdr";
 import { invalidateWorktreeStatus } from "./shared/git-status.js";
 import { ScrollRows } from "./shared/scroll-rows.js";
 import { panelShown } from "./shared/query-cache.js";
@@ -27,7 +27,6 @@ import { menuMethods } from "./shared/menu.js";
 import { treeMethods } from "./views/tree.js";
 import { viewerMethods } from "./views/viewer.js";
 import { contextMenuMethods } from "./views/context-menu.js";
-import { createImages } from "./preview/images.js";
 import { createDiagrams } from "./preview/diagrams.js";
 
 const DEFAULT_SETTINGS = { refresh: { tree: "10s", file: "2s" }, editors: [], gutter: true, markdown: "preview" };
@@ -69,7 +68,6 @@ class XmuxFiles extends View {
     this.imagePan = { x: 0, y: 0 };
     this.imageFit = null;
     this.wrap = shared("xmux-files.wrap") ?? false;
-    this.imageLoader = createImages({ exec, hc, appHome: () => appHome() });
     this.diagramLoader = createDiagrams({
       exec,
       readTextFile,

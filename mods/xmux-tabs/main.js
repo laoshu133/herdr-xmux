@@ -58,13 +58,6 @@ class Tabs extends View {
     });
     this.tabDrag = null;
     this.tabScroll = ScrollHandle.new();
-    this.panels = {};
-    try {
-      const saved = JSON.parse(localStorage.getItem("panels") ?? "{}");
-      if (saved && typeof saved === "object" && !Array.isArray(saved)) this.panels = saved;
-    } catch {
-      /* Ignore malformed saved preferences. */
-    }
     if (this.config().mode !== "overflow") {
       cx.spawn(async (cx) => {
         for (;;) this.command(await nextCommand());

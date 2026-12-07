@@ -2,10 +2,10 @@
 
 // The nodes from the root to the block showing this mod, or null.
 // shortcut: floating blocks aren't searched, upgrade when a layout floats the panel.
-function pathTo(node, mod) {
+export function panelPath(node, mod) {
   if (node?.content?.mod === mod) return [node];
   for (const child of node?.children ?? []) {
-    const path = pathTo(child, mod);
+    const path = panelPath(child, mod);
     if (path) return [node, ...path];
   }
   return null;
@@ -17,7 +17,7 @@ function pathTo(node, mod) {
  * the layout has no panel.
  */
 export function panelCommands(root, mod, toggle) {
-  const path = pathTo(root, mod);
+  const path = panelPath(root, mod);
   if (!path) return null;
   const stacked = (node, next) =>
     node.type === "stack" && (node.active ?? node.children[0]?.id) !== next?.id;

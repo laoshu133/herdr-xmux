@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import test from "node:test";
@@ -8,7 +9,7 @@ import * as hostingCli from "../lib/xmux/hosting-cli.js";
 
 async function moduleAt(path, names, deps = {}, clock = Date) {
   const source = (await readFile(new URL(path, import.meta.url), "utf8"))
-    .replace(/^import[\s\S]*?;\n/gm, "").replace(/^export (?:default )?/gm, "");
+    .replace(/^(?:import|export \{)[\s\S]*?;\n/gm, "").replace(/^export (?:default )?/gm, "");
   return new Function("deps", "Date", `const { ${Object.keys(deps).join(",")} } = deps;\n${source}\nreturn {${names.join(",")}};`)(deps, clock);
 }
 
@@ -703,7 +704,7 @@ test("a reused preview reads the currently selected file rather than its origina
   const reads = [];
   const { viewerMethods } = await moduleAt("../mods/xmux-files/views/viewer.js", ["viewerMethods"], {
     isImage: () => false, isSvg: () => false,
-    readTextFile: async (...args) => { reads.push(args); return "new content"; },
+    readPreviewText: async (file) => { reads.push(file); return { text: "new content" }; },
     viewable: text => ({ text }),
   });
   const jobs = [];
@@ -712,7 +713,7 @@ test("a reused preview reads the currently selected file rather than its origina
     readFile: viewerMethods.readFile, syncCodeState() {}, readMarkdownImages() {}, renderMermaid() {} };
   state.readFile(cx);
   await Promise.all(jobs);
-  assert.deepEqual(reads, [["/new.txt", { on: "server" }]]);
+  assert.deepEqual(reads, [{ path: "/new.txt", on: "server" }]);
   assert.equal(state.text, "new content");
 });
 
@@ -975,7 +976,7 @@ test("VS Code opening keeps workspace and path separate, including remote SSH; f
 });
 
 test("a preview restored on another client rebases machine, space and tab IDs to its owning space", async () => {
-  const { restoreViewerSource } = await moduleAt("../mods/xmux-files/actions/open.js", ["restoreViewerSource"]);
+  const { restoreViewerSource } = await moduleAt("../lib/xmux/file-preview.js", ["restoreViewerSource"]);
   const entry = { space: "m5/space-id", tab: "m5/tab-id", file: { root: "/repo", path: "/repo/a.js", on: "m5" } };
   const local = restoreViewerSource(entry, [{ id: "space-id", machine: null, tabs: [{ id: "tab-id" }] }]);
   assert.deepEqual(local, { space: "space-id", tab: "tab-id", file: { root: "/repo", path: "/repo/a.js", on: null } });
@@ -991,12 +992,15 @@ test("rapid Files clicks bind same-named previews to distinct tabs and reselect 
   const requests = [];
   const space = { id: "space", active: true, tabs: [] };
   const panes = [];
-  const { openMethods, viewerEntries } = await moduleAt("../mods/xmux-files/actions/open.js", ["openMethods", "viewerEntries"], {
-    baseName: (path) => path.split("/").pop(),
+  const deps = {
     spaces: () => [space], panes: () => panes,
     shared: (key) => data.get(key), setShared: (key, value) => data.set(key, value),
     run: (name, args) => requests.push([name, args]),
-  });
+  };
+  const registry = await moduleAt("../lib/xmux/file-preview.js",
+    ["VIEWERS", "viewerEntries", "setViewer", "bindViewerTab", "findViewerTab", "viewerIsOpening", "openFilePreview"], deps);
+  const { viewerEntries } = registry;
+  const { openMethods } = await moduleAt("../mods/xmux-files/actions/open.js", ["openMethods"], { ...deps, ...registry });
   const first = { path: "/repo/a/main.js" };
   const second = { path: "/repo/b/main.js" };
   openMethods.openFile(first);
@@ -1029,8 +1033,8 @@ test("terminal links use the clicked Space and machine and share the Files tab r
     const notices = [];
     const currentSpaces = [{ id: "local", machine: null, active: true }, { id: "m4/other", machine: "m4" }];
     const spaces = () => currentSpaces;
-    const { openFilePreview } = await moduleAt("../mods/xmux-files/actions/open.js", ["openFilePreview"], {
-      baseName: (name) => name.split("/").pop(), spaces, panes: () => [],
+    const { openFilePreview } = await moduleAt("../lib/xmux/file-preview.js", ["openFilePreview"], {
+      spaces, panes: () => [],
       shared: (key) => registry.get(key), setShared: (key, value) => registry.set(key, value),
       run: (name, args) => requests.push([name, args]),
     });
@@ -1041,9 +1045,9 @@ test("terminal links use the clicked Space and machine and share the Files tab r
         assert.equal(on, "m4");
         return promisify(execFile)(command, args).then(({ stdout }) => ({ code: 0, stdout }));
       },
-      readTextFile: async (name, { on }) => {
+      readPreviewText: async ({ path: name, on }) => {
         assert.equal(on, "m4");
-        return readFile(name, "utf8");
+        return { text: await readFile(name, "utf8") };
       },
     });
     const source = { space: "m4/other", machine: "m4", cwd: folder };
@@ -1243,4 +1247,104 @@ test("windowed scroll rows reach later entries and clamp after the list shrinks"
   drawn.length = 0;
   view.render("rows", rows.slice(0, 2));
   assert.deepEqual(drawn, [0, 1]);
+});
+
+test("Changes compares the Git image versions for each diff scope", async () => {
+  const { imageVersions } = await moduleAt("../mods/xmux-changes/views/image-diff.js", ["imageVersions"]);
+  const path = "folder/image.png";
+  const refs = (scope, file = {}, commit) =>
+    imageVersions(scope, file, path, commit).map((side) => side?.revision ?? side?.path ?? null);
+  assert.deepEqual(refs("unstaged", { fresh: true }), [null, path]);
+  assert.deepEqual(refs("unstaged"), [":" + path, path]);
+  assert.deepEqual(refs("unstaged", { unstagedStatus: "D" }), [":" + path, null]);
+  assert.deepEqual(refs("staged"), ["HEAD:" + path, ":" + path]);
+  assert.deepEqual(refs("conflict"), [":2:" + path, ":3:" + path]);
+  assert.deepEqual(refs("committed", {}, { base: "base" }), ["base:" + path, "HEAD:" + path]);
+  assert.deepEqual(refs("commit", { previousPath: "old.png" }, { hash: "hash" }), ["hash^1:old.png", "hash:" + path]);
+  assert.deepEqual(refs("patch", { added: true, after: "head" }), [null, "head:" + path]);
+});
+
+test("preview bounds reads at 12 MiB and reuses the transfer and cached bytes for the same version", async (t) => {
+  const home = await mkdtemp(`${tmpdir()}/xmux-preview-`);
+  t.after(() => rm(home, { recursive: true, force: true }));
+  let copies = 0;
+  const exec = async (command, args) => {
+    if (args[2] === "preview-copy") copies++;
+    return promisify(execFile)(command, args, { maxBuffer: 8 * 1024 * 1024 })
+      .then(({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
+        ({ code, stdout, stderr }) => ({ code, stdout, stderr }));
+  };
+  const { PREVIEW_LIMIT, readPreviewText } = await moduleAt("../lib/xmux/preview-cache.js",
+    ["PREVIEW_LIMIT", "readPreviewText"], { appHome: () => home, Buffer, createHash, exec, isImage: () => false });
+  const path = `${home}/note 'boundary'.txt`;
+  const size = 12 * 1024 * 1024;
+  assert.equal(PREVIEW_LIMIT, size);
+  const text = "a".repeat(4 * 1024 * 1024 - 1) + "界" + "b".repeat(8 * 1024 * 1024 - 2);
+  await writeFile(path, text);
+  const [first, second] = await Promise.all([readPreviewText({ path }), readPreviewText({ path })]);
+  assert.equal(first.text, text);
+  assert.equal(first.path, second.path);
+  assert.equal(copies, 1);
+  assert.deepEqual(await readPreviewText({ path }, first.path), { path: first.path });
+  await writeFile(path, text + "x");
+  await assert.rejects(readPreviewText({ path }), { code: "limit" });
+  assert.equal(copies, 1);
+});
+
+test("preview drops temporary data after an interrupted read or a changed working file", async (t) => {
+  const home = await mkdtemp(`${tmpdir()}/xmux-preview-failure-`);
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const path = `${home}/note.txt`;
+  await writeFile(path, "old");
+  let fail = true;
+  const exec = async (command, args) => {
+    const copy = args[2] === "preview-copy";
+    const result = await promisify(execFile)(command, args)
+      .then(({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
+        ({ code, stdout, stderr }) => ({ code, stdout, stderr }));
+    if (copy && fail) return { ...result, code: 1, stderr: "connection closed" };
+    if (copy) await writeFile(path, "new text");
+    return result;
+  };
+  const { readPreviewText } = await moduleAt("../lib/xmux/preview-cache.js",
+    ["readPreviewText"], { appHome: () => home, Buffer, createHash, exec, isImage: () => false });
+  await assert.rejects(readPreviewText({ path }), { code: "transfer" });
+  assert.deepEqual(await readdir(`${home}/data/xmux-preview`), []);
+  fail = false;
+  await assert.rejects(readPreviewText({ path }), { code: "changed" });
+  assert.deepEqual(await readdir(`${home}/data/xmux-preview`), []);
+});
+
+test("a panel is restored only after a choice and a deferred restore checks the current Space", async () => {
+  const panels = { id: "root", children: [{ id: "panel", hidden: true,
+    children: [{ id: "stack", active: "changes", children: [{ id: "changes" }, { id: "files" }] }] }] };
+  const find = (node, id) => node.id === id ? node : (node.children ?? []).map((child) => find(child, id)).find(Boolean);
+  let active = { id: "a", active: true };
+  const calls = [];
+  const state = new Map();
+  const deps = { spaces: () => [active], layout: () => panels, find,
+    shared: (key) => state.get(key), setShared: (key, value) => state.set(key, value),
+    run: (name, args) => calls.push([name, args]),
+  };
+  const { rememberPanel, panelPreference } = await moduleAt("../lib/xmux/panel-preferences.js",
+    ["rememberPanel", "panelPreference"], deps);
+  const { panelMemoryMethods } = await moduleAt("../mods/xmux-tabs/views/panel-memory.js",
+    ["panelMemoryMethods"], { ...deps, panelPreference });
+  const app = { ...panelMemoryMethods, config: () => ({ rememberPanels: { container: "panel", stack: "stack" } }) };
+  let scheduled;
+  const cx = { timer: { after: (_ms, callback) => { scheduled = callback; return { cancel() {} }; } } };
+  const switchTo = (id) => { active = { id, active: true }; app.queuePanelSync(panels, active, cx); scheduled(); };
+  switchTo("a");
+  assert.equal(state.size, 0);
+  rememberPanel(panels, "panel", "stack", "files");
+  switchTo("b");
+  assert.deepEqual(calls, []);
+  switchTo("a");
+  assert.deepEqual(calls, [["layout.select", { stack: "stack", child: "files" }], ["layout.show", { id: "panel" }]]);
+  switchTo("b");
+  active = { id: "a", active: true };
+  app.queuePanelSync(panels, active, cx);
+  active = { id: "remote/b", active: true };
+  scheduled();
+  assert.equal(calls.length, 2);
 });

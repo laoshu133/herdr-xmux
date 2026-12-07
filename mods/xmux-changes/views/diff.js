@@ -7,6 +7,9 @@ import { TEXT, SIZE, codeFont, codeSize, FileIcon, Panel, PaneBar, DiffStat, Mes
 import { cachedQuery } from "../shared/query-cache.js";
 import { CodeRows } from "../shared/code-viewer.js";
 import { fileMenuTarget, showFileMenu } from "../shared/file-menu.js";
+import { isImage } from "../shared/image-format.js";
+import { readPreviewText, retainPreview } from "../shared/preview-cache.js";
+import { imageDiffActions, readImageDiff, imageComparison } from "./image-diff.js";
 import { fileIcon, isLight } from "../shared/file-icons.js";
 
 const TAB_OPEN_TIMEOUT_MS = 1500;
@@ -114,6 +117,8 @@ export const diffMethods = {
     localStorage.setItem("diff.selection", JSON.stringify(selected));
     this.selection = id;
     this.freshLines = null;
+    this.freshContent = null;
+    this.textLimitSelection = null;
     this.conflictCount = 0;
     this.path = selected.path;
     this.scope = selected.scope;
@@ -121,6 +126,7 @@ export const diffMethods = {
     this.commitFile = selected.file ?? null;
     this.splitOffset = 0;
     this.rows = [];
+    this.imageSides = null;
     this.note = null;
     this.diffToken++;
     this.diffLoading = false;
@@ -209,15 +215,20 @@ export const diffMethods = {
     this.width = scrollWidth(lengths);
   },
 
-  loadDiff(cx) {
+  loadDiff(cx, force = false) {
+    if (this.diffLoading && !force) return;
     this.shownFull = this.fullFile();
-    const { path, context, root, on, scope } = this;
+    const { path, context, root, on, scope, selection } = this;
     const file = this.diffFile();
+    if (force) this.freshContent = null;
+    const picture = isImage(path ?? "");
     const token = ++this.diffToken;
-    this.note = null;
+    if (!picture) this.imageSides = null;
+    if (!file?.fresh || picture) this.note = null;
     if (!file || (scope === "staged" && !file.staged) || (scope === "unstaged" && !file.unstaged)) {
       this.rows = [];
-      this.note = "This file has no changes left here.";
+      if (picture) this.imageSides = [{ message: "No changes left for this file." }, { message: "No changes left for this file." }];
+      else this.note = "This file has no changes left here.";
       this.diffLoading = false;
       cx.notify();
       return;
@@ -228,16 +239,26 @@ export const diffMethods = {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
+        if (picture) {
+          const sides = await readImageDiff({ scope, file, path, root, on,
+            commit: this.commitRef, previous: this.imageSides ?? [] });
+          if (!isStale()) this.imageSides = sides;
+          return;
+        }
         const content = await this.readDiffContent(file, path, root, on);
         if (isStale()) return;
+        this.note = null;
+        this.textLimitSelection = null;
+        this.freshContent = content.previewPath ? content : null;
         this.freshLines = content.freshLines ?? null;
         this.conflictCount = content.conflict?.count ?? 0;
         if (content.conflict) this.showRows(content.conflict.inline, content.conflict.split);
         else this.showLines(content.lines);
       } catch (error) {
-        if (token === this.diffToken) {
+        if (!isStale()) {
           this.rows = [];
           this.note = error.message;
+          this.textLimitSelection = error.code === "limit" ? selection : null;
         }
       } finally {
         if (token === this.diffToken) {
@@ -266,16 +287,30 @@ export const diffMethods = {
 
   // An untracked file has nothing to diff against, so every line is an addition.
   async readFreshFile(path, root, on) {
-    const text = await readTextFile(`${root}/${path}`, { on });
-    if (text === null)
-      return { lines: ["Cannot preview this file: binary, too large, or unreadable."] };
-    if (text.includes("\0")) return { lines: ["Binary file · no text diff"] };
-    if (!text) return { lines: ["Empty new file"] };
-    const all = text.replace(/\n$/, "").split("\n");
-    return {
-      freshLines: all.length,
-      lines: [`@@ -0,0 +1,${all.length} @@`, ...all.map((line) => `+${line}`)],
-    };
+    const previous = this.freshContent;
+    let preview;
+    try {
+      preview = await readPreviewText({ path: `${root}/${path}`, on }, previous?.previewPath);
+    } catch (error) {
+      if (error.code === "binary") return { lines: ["Binary file · no text diff"] };
+      if (error.code === "missing") return { lines: ["This file is no longer available."] };
+      throw error;
+    }
+    if (preview.text === undefined) return previous;
+    const { text } = preview;
+    if (!text) return { previewPath: preview.path, lines: ["Empty new file"] };
+    const { diff_lines: maxLines, line_length: maxLength } = this.settings.limits;
+    const lines = [""];
+    let count = 0;
+    for (let start = 0; start < text.length;) {
+      const newline = text.indexOf("\n", start);
+      const end = newline < 0 ? text.length : newline;
+      if (lines.length <= maxLines) lines.push("+" + text.slice(start, Math.min(end, start + maxLength)));
+      count++;
+      start = end + 1;
+    }
+    lines[0] = `@@ -0,0 +1,${count} @@`;
+    return { previewPath: preview.path, freshLines: count, lines };
   },
 
   async readDiffLines(file, path, root, on, diffArgs = this.diffArgs(), full = this.shownFull) {
@@ -326,8 +361,14 @@ export const diffMethods = {
     };
     const scope = file?.conflict ? this.conflictLabel() : scopes[this.scope];
     const picture = this.path && fileIcon(this.fileIcons, `${this.root}/${this.path}`, { light: isLight(theme().background) });
+    const imageDiff = isImage(this.path ?? "");
     return {
       title,
+      imageDiff,
+      ...(imageDiff && this.root && this.diffSpace ? { imagePreview: {
+        file: { path: `${this.root}/${this.path}`, root: this.root, on: this.on ?? null },
+        space: this.diffSpace,
+      } } : {}),
       detail: [parts.join("/"), scope].filter(Boolean).join(" · "),
       // color: a full-colour picture, which the pane header draws untinted.
       ...(picture ? { icon: picture, color: true } : { icon: "mods/xmux-changes/icons/file.svg" }),
@@ -365,7 +406,17 @@ export const diffMethods = {
     const split = this.diffLayout === "split";
     if (!this.layoutUsesOurHeader()) root.child(this.renderFileRow());
     if (this.error || this.note) root.child(Message(this.error || this.note, true));
-    if (this.diffLoading && !this.rows.length) root.child(Message("Loading diff…"));
+    if (isImage(this.path ?? "") && this.root) {
+      for (const side of this.imageSides ?? []) retainPreview(side.path);
+      root.child(this.renderColumnTitles());
+      return root.child(imageComparison(this.imageSides, this.imageWidths ??= []));
+    }
+    if (this.selection && this.textLimitSelection === this.selection) {
+      root.child(h_flex().px(10).child(TextButton({
+        id: "diff-retry-text", label: "Retry", onClick: (cx) => this.loadDiff(cx, true),
+      })));
+    }
+    if (this.diffLoading && !this.rows.length && !this.note) root.child(Message("Loading diff…"));
     if (split) root.child(this.renderColumnTitles());
     root.child(this.renderDiffRows(split));
     if (this.truncated) {
@@ -381,10 +432,13 @@ export const diffMethods = {
     const head = this.head();
     return PaneBar()
       .child(FileIcon({ icons: this.path && this.fileIcons, path: `${this.root}/${this.path}`, color: t.dim, t }))
-      .child(div().flex_none().truncate().max_w(260).font_medium().child(head.title))
+      .child(div().flex_none().when(head.imageDiff, (el) => el.flex_shrink_1().min_w(0))
+        .truncate().max_w(260).font_medium().child(head.title))
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(head.detail))
       .child(DiffStat(head))
-      .child(this.FullFileButton());
+      .when(!head.imageDiff, (el) => el.child(this.FullFileButton()))
+      .when(Boolean(head.imagePreview), (el) =>
+        el.children(imageDiffActions(head.imagePreview, (cx) => this.loadDiff(cx, true))));
   },
 
   renderColumnTitles() {

@@ -2,6 +2,7 @@
 // the tab bar, and the key command that does the same.
 import { h_flex } from "gpui-base";
 import { theme, run, props, layout, nextCommand } from "herdr";
+import { rememberPanel } from "../shared/panel-preferences.js";
 import { findNode } from "./find-node.js";
 import { IconButton } from "./ui.js";
 
@@ -18,8 +19,13 @@ export class PanelToggle {
 
   // Hide the container, not its active child, so reopening keeps the selection.
   toggle() {
-    const panel = this.panel();
-    if (panel) run("layout.toggle", { id: panel.id });
+    const root = layout();
+    const panel = findNode(root, props()?.target ?? "panel");
+    if (!panel) return;
+    const stack = findNode(panel, "panel-body");
+    const selected = stack?.active ?? stack?.children?.[0]?.id;
+    if (selected) rememberPanel(root, panel.id, stack.id, panel.hidden ? selected : null);
+    run("layout.toggle", { id: panel.id });
   }
 
   render() {

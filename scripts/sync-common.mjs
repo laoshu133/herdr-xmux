@@ -5,6 +5,10 @@ import { fileURLToPath } from "node:url";
 // modules each mod uses; --check detects stale copies without rewriting them.
 const root = new URL("../", import.meta.url);
 const targets = {
+  "file-preview.js": ["xmux-files", "xmux-changes"],
+  "image-format.js": ["xmux-files", "xmux-changes"],
+  "preview-cache.js": ["xmux-files", "xmux-changes"],
+  "panel-preferences.js": ["xmux-tabs", "xmux-changes", "xmux-sidebar"],
   "scroll-rows.js": ["xmux-sidebar", "xmux-files", "xmux-changes"],
   "child-preview.js": ["xmux-sidebar", "xmux-status"],
   "dialog-titlebar.js": ["xmux-sidebar", "xmux-status", "xmux-quick-dialog"],
