@@ -1349,7 +1349,8 @@ test("windowed scroll rows reach later entries and clamp after the list shrinks"
     const value = new Proxy({}, { get: () => () => value });
     return value;
   };
-  const handle = { viewport_size: () => ({ height: 100 }), offset: () => ({ y: 700 }) };
+  let scrollY = 700;
+  const handle = { viewport_size: () => ({ height: 100 }), offset: () => ({ y: scrollY }) };
   const { ScrollRows } = await moduleAt("../lib/xmux/scroll-rows.js", ["ScrollRows"], {
     div: element,
     v_flex: element,
@@ -1357,7 +1358,7 @@ test("windowed scroll rows reach later entries and clamp after the list shrinks"
     Scrollbar: { vertical: element },
   });
   const drawn = [];
-  const rows = Array.from({ length: 50 }, (_, i) => ({
+  const rows = Array.from({ length: 100 }, (_, i) => ({
     height: 20,
     render() { drawn.push(i); return element(); },
   }));
@@ -1369,17 +1370,25 @@ test("windowed scroll rows reach later entries and clamp after the list shrinks"
   assert.equal(redraws, 1);
   view.render("rows", rows);
   assert(drawn.includes(35));
-  assert(!drawn.includes(0) && !drawn.includes(49));
+  assert(!drawn.includes(0) && !drawn.includes(99));
+  // Small scroll inside overscan margin skips redundant full-view redraws.
+  scrollY = 740;
+  view.sync(cx);
+  assert.equal(redraws, 1);
+  // Scrolling near the rendered window edge triggers a redraw.
+  scrollY = 900;
+  view.sync(cx);
+  assert.equal(redraws, 2);
   drawn.length = 0;
   view.render("rows", rows.slice(0, 2));
   assert.deepEqual(drawn, [0, 1]);
-  assert.equal(view.offset, 0);
+  scrollY = 0;
   drawn.length = 0;
   view.render("rows", rows);
   assert(drawn.includes(0) && !drawn.includes(35));
 });
 
-test("windowed rows sync window mouse events only for their own left drag", async () => {
+test("windowed rows sync window mouse events only when scroll offset actually moves", async () => {
   const element = () => {
     const handlers = {};
     const value = new Proxy({ handlers }, { get(target, key) {
@@ -1391,41 +1400,35 @@ test("windowed rows sync window mouse events only for their own left drag", asyn
     } });
     return value;
   };
+  let scrollY = 0;
   const { ScrollRows } = await moduleAt("../lib/xmux/scroll-rows.js", ["ScrollRows"], {
-    div: element, v_flex: element, ScrollHandle: { new: () => ({}) }, Scrollbar: { vertical: element },
+    div: element, v_flex: element,
+    ScrollHandle: { new: () => ({ viewport_size: () => ({ height: 100 }), offset: () => ({ y: scrollY }) }) },
+    Scrollbar: { vertical: element },
   });
   const view = new ScrollRows();
   const handlers = view.render("rows", []).handlers;
-  const [hover] = handlers.on_hover;
-  const [pressButton, press] = handlers.on_mouse_down;
   const [move] = handlers.on_window_mouse_move;
   const [releaseButton, release] = handlers.on_window_mouse_up;
-  assert.equal(pressButton, "left");
   assert.equal(releaseButton, "left");
   const calls = [];
   const cx = {};
   view.afterScroll = (context) => calls.push(context);
+  // Dragging elsewhere in the window leaves scrollY unchanged and schedules nothing.
   move({ pressed_button: "left" }, cx);
   release(null, cx);
   assert.deepEqual(calls, []);
-  press();
+  // Moving the scrollbar thumb changes scrollY and schedules sync, even without mouse_down bubbling.
+  scrollY = 120;
   move({ pressed_button: "right" }, cx);
   move({}, cx);
   assert.deepEqual(calls, []);
   move({ pressed_button: "left" }, cx);
-  release(null, cx);
   move({ pressed_button: "left" }, cx);
+  assert.deepEqual(calls, [cx]);
+  scrollY = 240;
   release(null, cx);
   assert.deepEqual(calls, [cx, cx]);
-  assert.equal(view.dragging, false);
-  // Scrollbar drags can consume mouse_down; hovering the scroll area still starts tracking.
-  hover(true);
-  move({ pressed_button: "left" }, cx);
-  hover(false);
-  move({ pressed_button: "left" }, cx);
-  release(null, cx);
-  assert.deepEqual(calls, [cx, cx, cx, cx, cx]);
-  assert.equal(view.dragging, false);
 });
 
 test("Changes compares the Git image versions for each diff scope", async () => {

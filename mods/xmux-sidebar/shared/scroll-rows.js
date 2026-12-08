@@ -3,19 +3,35 @@
 import { div } from "gpui-kit";
 import { ScrollHandle, Scrollbar, v_flex } from "gpui-base";
 
+const OVERSCAN = 240;
+const MARGIN = 80;
+
 export class ScrollRows {
   constructor() {
     this.handle = ScrollHandle.new();
     this.offset = 0;
     this.height = 400;
-    this.dragging = false;
-    this.hovered = false;
+    this.windowBefore = 0;
+    this.windowAfter = 0;
+    this.total = 0;
+    this.top = 0;
+    this.observedOffset = 0;
+  }
+
+  needsRender(offset, height) {
+    if (height !== this.height) return true;
+    const minVisible = Math.max(0, offset - this.top);
+    const maxVisible = offset + height - this.top;
+    if (this.windowBefore > 0 && minVisible < this.windowBefore + MARGIN) return true;
+    if (this.windowAfter < this.total && maxVisible > this.windowAfter - MARGIN) return true;
+    return false;
   }
 
   sync(cx) {
-    const height = this.handle.viewport_size().height || this.height;
-    const offset = this.handle.offset().y;
-    if (this.height === height && this.offset === offset) return;
+    const height = this.handle.viewport_size?.().height || this.height;
+    const offset = this.handle.offset?.().y ?? this.offset;
+    this.observedOffset = offset;
+    if (!this.needsRender(offset, height)) return;
     this.height = height;
     this.offset = offset;
     cx.notify();
@@ -30,12 +46,28 @@ export class ScrollRows {
     });
   }
 
+  observeDrag(cx) {
+    const offset = this.handle.offset?.().y;
+    if (typeof offset !== "number" || offset === this.observedOffset) return;
+    this.observedOffset = offset;
+    this.afterScroll(cx);
+  }
+
   render(id, rows, { x = 0, top = 0, bottom = 0 } = {}) {
-    const overscan = 54;
+    const liveHeight = this.handle.viewport_size?.().height;
+    const liveOffset = this.handle.offset?.().y;
+    if (liveHeight) this.height = liveHeight;
+    if (typeof liveOffset === "number") this.offset = this.observedOffset = liveOffset;
+
     const total = rows.reduce((sum, row) => sum + row.height, 0);
-    const offset = this.offset = Math.min(this.offset, Math.max(0, total + top + bottom - this.height));
-    const before = Math.max(0, offset - top - overscan);
-    const after = offset + this.height - top + overscan;
+    const offset = Math.min(Math.max(0, this.offset), Math.max(0, total + top + bottom - this.height));
+    const before = Math.max(0, offset - top - OVERSCAN);
+    const after = Math.min(total, offset + this.height - top + OVERSCAN);
+    this.total = total;
+    this.top = top;
+    this.windowBefore = before;
+    this.windowAfter = after;
+
     const visible = [];
     let first = null;
     let last = 0;
@@ -56,19 +88,11 @@ export class ScrollRows {
       .child(div().h(first ?? y).flex_none())
       .children(visible)
       .child(div().h(y - (first === null ? y : last)).flex_none());
-    return v_flex().relative().flex_1().min_h(0)
-      .on_hover((hovered) => { this.hovered = hovered; })
-      .on_mouse_down("left", () => { this.dragging = true; })
+    return v_flex().id(`${id}-frame`).relative().flex_1().min_h(0)
       .on_window_mouse_move((event, cx) => {
-        if (event.pressed_button !== "left" || (!this.dragging && !this.hovered)) return;
-        this.dragging = true;
-        this.afterScroll(cx);
+        if (event.pressed_button === "left") this.observeDrag(cx);
       })
-      .on_window_mouse_up("left", (_event, cx) => {
-        if (!this.dragging) return;
-        this.dragging = false;
-        this.afterScroll(cx);
-      })
+      .on_window_mouse_up("left", (_event, cx) => this.observeDrag(cx))
       .child(list).child(Scrollbar.vertical(id).mode("scrolling").absolute().inset_0());
   }
 }

@@ -139,7 +139,7 @@ export function Rail(kind, t, mid = 15, { width = RAIL_WIDTH, left = RAIL_LINE_X
 export function SpaceTreeRows(branches, t, before = [], continues = false) {
   const nest = (lines, row) => ({
     ...row,
-    render: () => h_flex().children(lines.map((line) => Rail(line, t)))
+    render: () => h_flex().flex_none().children(lines.map((line) => Rail(line, t)))
       .child(row.render().flex_1().min_w(0)),
   });
   return branches.flatMap(([row, ...subs], index) => {
