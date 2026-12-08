@@ -60,18 +60,24 @@ export const readMethods = {
 
     const request = this.treeRequest = {};
     const entries = this.entries;
+    const canContinue = () => {
+      if (this.treeRequest !== request) return false;
+      if (force || this.treeVisible()) return true;
+      this.treeDirty = true;
+      return false;
+    };
     this.treeDirty = false;
     this.loading = key;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
         for (const path of ["", ...this.folders]) {
-          if (this.treeRequest !== request || (!force && !this.treeVisible())) return;
+          if (!canContinue()) return;
           await this.loadFolder(path, cwd, on, entries, () => this.treeRequest === request);
         }
-        if (this.treeRequest !== request || (!force && !this.treeVisible())) return;
+        if (!canContinue()) return;
         const top = await resolveGitRoot(cwd, on, cx.timer);
-        if (this.treeRequest !== request || (!force && !this.treeVisible())) return;
+        if (!canContinue()) return;
         const scan = top ? await readWorktreeStatus(top, on, cx.timer) : null;
         if (this.treeRequest !== request) return;
         this.top = top;
