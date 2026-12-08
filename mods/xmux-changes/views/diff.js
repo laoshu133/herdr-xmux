@@ -1,7 +1,7 @@
 // The diff: opening a file in the centre tab, reading it, and drawing it.
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, readTextFile, theme, shared, setShared, run, layout } from "herdr";
+import { spaces, panes, theme, shared, setShared, run, layout } from "herdr";
 import { diffRows, splitDiffRows, conflictRows } from "../git/model.js";
 import { TEXT, SIZE, codeFont, codeSize, FileIcon, Panel, PaneBar, DiffStat, Message, TextButton } from "./ui.js";
 import { cachedQuery } from "../shared/query-cache.js";
@@ -14,6 +14,7 @@ import { fileIcon, isLight } from "../shared/file-icons.js";
 
 const TAB_OPEN_TIMEOUT_MS = 1500;
 const NO_PATCH = "No text diff: the hosting service omitted this binary, empty or very large diff.";
+const RETRYABLE_PREVIEW_ERRORS = new Set(["limit", "changed", "transfer", "read"]);
 // In widths of the code font's size, so a diff looks the same at any terminal size.
 const CHAR_WIDTH = 0.62;
 const GUTTERS = 10;
@@ -118,7 +119,7 @@ export const diffMethods = {
     this.selection = id;
     this.freshLines = null;
     this.freshContent = null;
-    this.textLimitSelection = null;
+    this.retryableSelection = null;
     this.conflictCount = 0;
     this.path = selected.path;
     this.scope = selected.scope;
@@ -194,10 +195,15 @@ export const diffMethods = {
       return { message: "Conflict: deleted on your side, changed on the incoming side." };
     if (!present.has("3"))
       return { message: "Conflict: changed on your side, deleted on the incoming side." };
-    const text = await readTextFile(`${root}/${path}`, { on });
-    if (text === null)
-      return { message: "Conflict: cannot read this file. It may be binary or too large." };
-    if (text.includes("\0")) return { message: "Conflict: binary file, no text diff." };
+    let text;
+    try {
+      ({ text } = await readPreviewText({ path: `${root}/${path}`, on }));
+    } catch (error) {
+      if (error.code === "binary") return { message: "Conflict: binary file, no text diff." };
+      if (error.code === "missing") return { message: "Conflict: this file is no longer available." };
+      throw Object.assign(new Error(`Conflict: ${error.message || "Cannot read this file."}`, { cause: error }),
+        { code: error.code });
+    }
     const rows = conflictRows(text);
     return rows
       ? { rows }
@@ -248,7 +254,7 @@ export const diffMethods = {
         const content = await this.readDiffContent(file, path, root, on);
         if (isStale()) return;
         this.note = null;
-        this.textLimitSelection = null;
+        this.retryableSelection = null;
         this.freshContent = content.previewPath ? content : null;
         this.freshLines = content.freshLines ?? null;
         this.conflictCount = content.conflict?.count ?? 0;
@@ -258,7 +264,7 @@ export const diffMethods = {
         if (!isStale()) {
           this.rows = [];
           this.note = error.message;
-          this.textLimitSelection = error.code === "limit" ? selection : null;
+          this.retryableSelection = RETRYABLE_PREVIEW_ERRORS.has(error.code) ? selection : null;
         }
       } finally {
         if (token === this.diffToken) {
@@ -411,7 +417,7 @@ export const diffMethods = {
       root.child(this.renderColumnTitles());
       return root.child(imageComparison(this.imageSides, this.imageWidths ??= []));
     }
-    if (this.selection && this.textLimitSelection === this.selection) {
+    if (this.selection && this.retryableSelection === this.selection) {
       root.child(h_flex().px(10).child(TextButton({
         id: "diff-retry-text", label: "Retry", onClick: (cx) => this.loadDiff(cx, true),
       })));

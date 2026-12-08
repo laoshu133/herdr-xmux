@@ -76,7 +76,7 @@ export const gitMethods = {
   refresh(cx, force = false) {
     if (force) {
       this.invalidateRepository();
-      this.textLimitSelection = null;
+      this.retryableSelection = null;
     }
     if (!force && window()?.active === false) { this.dirty = true; return; }
     if (!this.visible()) { this.dirty = true; return; }
@@ -132,7 +132,7 @@ export const gitMethods = {
     this.rows = [];
     this.imageSides = null;
     this.freshContent = null;
-    this.textLimitSelection = null;
+    this.retryableSelection = null;
     this.closed = new Set();
     this.diffToken++;
     this.diffLoading = false;
@@ -208,7 +208,9 @@ export const gitMethods = {
           status.oid, status.upstream, status.ahead, status.behind]), 10000,
         async () => ({ committed: await readCommitted(git, this.committed, this.settings.limits.files),
           ...await readBranchAndRepo(git) })),
-      readRemote(),
+      cachedQuery(
+        JSON.stringify(["changes-remote", this.on ?? null, this.root, status.branch,
+          status.oid, status.upstream, status.ahead, status.behind]), 10000, readRemote),
     ]);
     if (!isCurrent()) return;
     this.committed = committed;
