@@ -48,10 +48,13 @@ export default class Picker extends View {
       cx.notify();
     });
     this.input.on("submit", (_e, cx) => {
-      const target = this.resetSelection
-        ? this.rows().find((row) => row.kind === "ctx")
-        : this.pickable?.[this.at];
-      this.go(target, cx);
+      if (this.resetSelection) {
+        const pickable = this.rows().filter((row) => row.kind !== "head");
+        const target = this.filter ? (pickable.find((row) => row.kind === "ctx") ?? pickable[0]) : pickable[0];
+        this.go(target, cx);
+      } else {
+        this.go(this.pickable?.[this.at], cx);
+      }
     });
     this.input.focus();
     cx.timer.after(600, () => this.input.focus());
@@ -129,7 +132,7 @@ export default class Picker extends View {
   go(r, cx) {
     if (!r) return;
     if (r.kind === "earlier") {
-      this.at = this.pickable.indexOf(r);
+      if (!this.resetSelection) this.at = this.pickable.indexOf(r);
       this.showEarlier = !this.showEarlier;
       this.input.focus();
       cx.notify();

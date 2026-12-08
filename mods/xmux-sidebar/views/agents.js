@@ -105,6 +105,7 @@ export function agentNumbers(list, allPanes) {
     terminalPanes.get(pane.tab).push(pane.pane);
   }
   return new Map(list.map((agent) => {
+    if (agent.tab_index == null) return [agent.address, ""];
     const panes = terminalPanes.get(agent.tab) ?? [];
     const paneIndex = panes.indexOf(agent.pane) + 1;
     const number = panes.length > 1 && paneIndex > 0
@@ -115,7 +116,8 @@ export function agentNumbers(list, allPanes) {
 }
 
 function agentLocation(agent, number) {
-  return `${machinePrefix(agent.address)}${agent.space_name}/${number}`;
+  const space = `${machinePrefix(agent.address)}${agent.space_name}`;
+  return number ? `${space}/${number}` : space;
 }
 
 function hintBody(t) {
@@ -699,6 +701,7 @@ export class Agents {
   hoverNumber(address, hovered, cx) {
     if (!hovered) {
       if (this.hoveredNumber === address) this.hoveredNumber = null;
+      if (this.pendingNumberHint?.address === address) this.pendingNumberHint = null;
       if (this.numberHint?.address === address && this.numberHint.state !== "copied") {
         this.numberHint = null;
         cx.notify();
@@ -708,18 +711,19 @@ export class Agents {
     if (this.hoveredNumber === address) return;
     this.hoveredNumber = address;
     if (this.numberHint?.address === address && this.numberHint.state === "copied") return;
-    const hint = { address, state: "pending" };
-    this.numberHint = hint;
-    cx.notify();
+    const hint = this.pendingNumberHint = { address, state: "pending" };
     cx.timer.after(450, (cx) => {
-      if (this.numberHint !== hint) return;
+      if (this.pendingNumberHint !== hint) return;
+      this.pendingNumberHint = null;
       hint.state = "open";
+      this.numberHint = hint;
       cx.notify();
     });
   }
 
   copyTerminalAddress(address, cx) {
     cx.write_to_clipboard(address);
+    this.pendingNumberHint = null;
     const hint = { address, state: "copied" };
     this.numberHint = hint;
     cx.notify();
@@ -805,7 +809,7 @@ export class Agents {
       )
       .when(Boolean(pic), (el) => el.child(pic))
       .child(this.agentName(a, view, t))
-      .child(this.numberBadge(a, number, t))
+      .when(Boolean(number), (el) => el.child(this.numberBadge(a, number, t)))
       .when(subs.length > 0, (el) => el.child(this.foldButton(a, subs, t, RAIL_CENTER_FROM_ROW)))
       .when(hovered, (el) => el.child(this.pinButton(a, t)))
       .when(!hovered && Boolean(when), (el) =>
