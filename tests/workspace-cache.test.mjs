@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import test from "node:test";
 import * as hostingCli from "../lib/xmux/hosting-cli.js";
+import * as imageFormat from "../lib/xmux/image-format.js";
 
 async function moduleAt(path, names, deps = {}, clock = Date) {
   const source = (await readFile(new URL(path, import.meta.url), "utf8"))
@@ -113,6 +114,45 @@ test("Files, Changes and the status footer share Git scans within one machine an
   assert.equal(changes.readWorktreeStatus(root, "m4"), remote);
   await files.readWorktreeStatus(root, null);
   assert.equal(calls.length, 4);
+});
+
+test("an invalidated Git scan finishes without restarting or borrowing its timer", async () => {
+  const requests = [];
+  const { readWorktreeStatus, invalidateWorktreeStatus } = await moduleAt(
+    "../lib/xmux/git-status.js", ["readWorktreeStatus", "invalidateWorktreeStatus"], {
+      exec() {
+        const request = deferred();
+        requests.push(request);
+        return request.promise;
+      },
+    });
+  const schedule = [];
+  const timer = { after: (delay) => {
+    schedule.push(delay);
+    return { cancel() {} };
+  } };
+  const status = (branch) => ({ code: 0, stdout: "# branch.head " + branch + "\0" });
+  const root = "/worktree-invalidated-in-flight";
+  const first = readWorktreeStatus(root, null, timer);
+  await Promise.resolve();
+  invalidateWorktreeStatus(root, null);
+  requests[0].resolve(status("first"));
+  await new Promise(setImmediate);
+  assert.equal(requests.length, 1);
+  assert.equal((await first).status.branch, "first");
+
+  const prior = readWorktreeStatus(root, null, timer);
+  await Promise.resolve();
+  invalidateWorktreeStatus(root, null);
+  const replacement = readWorktreeStatus(root, null);
+  await Promise.resolve();
+  requests[1].resolve(status("prior"));
+  await new Promise(setImmediate);
+  assert.equal(requests.length, 3);
+  assert.equal(schedule.length, 2);
+  requests[2].resolve(status("replacement"));
+  assert.equal(await prior, await replacement);
+  assert.equal((await replacement).status.branch, "replacement");
 });
 
 test("a live Changes view can expire a Git scan stranded by another view", async () => {
@@ -235,6 +275,37 @@ test("Go to searches machine-qualified spaces and focuses the matched split Agen
   assert.deepEqual(commands, [["pane.focus", { pane: "p2" }]]);
 });
 
+test("Go to submits the pending selection before rendering", async () => {
+  const handlers = new Map();
+  const commands = [];
+  let filter = "";
+  const input = { on: (event, callback) => handlers.set(event, callback), value: () => filter, focus() {} };
+  const { Picker } = await moduleAt("../mods/xmux-picker/main.js", ["Picker"], {
+    View: class {}, InputState: { new: () => input }, run: (...args) => commands.push(args),
+  });
+  const picker = new Picker();
+  const earlier = { kind: "earlier" };
+  const tab = { kind: "ctx", ctx: { id: "t" } };
+  const create = { kind: "new" };
+  let rows = [{ kind: "head" }, earlier, tab, create];
+  picker.rows = () => rows;
+  picker.close = () => {};
+  const cx = { notify() {}, timer: { after() {} }, spawn() {}, focus_handle() {} };
+  picker.init({}, cx);
+  const submit = (query) => {
+    filter = query;
+    handlers.get("change")(null, cx);
+    handlers.get("submit")(null, cx);
+  };
+  submit("");
+  assert.equal(picker.showEarlier, true);
+  assert.deepEqual(commands, []);
+  submit("match");
+  rows = [create];
+  submit("no matches");
+  assert.deepEqual(commands, [["tab.select", { id: "t" }], ["tab.new"]]);
+});
+
 test("sidebar mode routes the navigation keys to workspace tabs or native Agent order", async () => {
   let tab = "spaces";
   const calls = [];
@@ -264,8 +335,9 @@ test("sidebar aliases are stable per machine across sorting, exits and reconnect
   assert.equal(assignAgentAliases(updated, list("mi-ber/t26", "m5/t30")), updated);
 });
 
-test("sidebar numbers follow each space's tab positions and distinguish split terminals", async () => {
-  const { agentNumbers } = await moduleAt("../mods/xmux-sidebar/views/agents.js", ["agentNumbers"]);
+test("sidebar numbers follow tab positions, distinguish split terminals and omit missing indexes", async () => {
+  const { agentNumbers, agentLocation } = await moduleAt("../mods/xmux-sidebar/views/agents.js",
+    ["agentNumbers", "agentLocation"]);
   const first = { address: "t19m", space: "ccc-mi", tab: "local-first", tab_index: 1, pane: "p1" };
   const other = { address: "t17g", space: "other", tab: "other-first", tab_index: 1, pane: "p2" };
   const split = { address: "m4/t19m", space: "m4/remote", tab: "m4/remote-second", tab_index: 2, pane: "m4/p2" };
@@ -281,6 +353,11 @@ test("sidebar numbers follow each space's tab positions and distinguish split te
   });
   const moved = { ...first, tab_index: 4 };
   assert.equal(agentNumbers([moved, other], panes).get(first.address), "4");
+  const unindexed = { ...split, tab_index: undefined, space_name: "remote" };
+  const numbers = agentNumbers([unindexed, { ...other, tab_index: null }], panes);
+  assert.equal(numbers.get(split.address), "");
+  assert.equal(numbers.get(other.address), "");
+  assert.equal(agentLocation(unindexed, numbers.get(split.address)), "m4/remote");
 });
 
 test("the sidebar number confirms a copied terminal address and closes the card after two seconds", async () => {
@@ -313,8 +390,9 @@ test("the sidebar number confirms a copied terminal address and closes the card 
     const id = `ag-number-${address}`;
     const timers = [];
     const copied = [];
+    let redraws = 0;
     const cx = {
-      stop_propagation() {}, notify() {},
+      stop_propagation() {}, notify() { redraws++; },
       write_to_clipboard: (value) => copied.push(value),
       timer: { after: (delay, callback) => timers.push({ delay, callback }) },
     };
@@ -332,7 +410,14 @@ test("the sidebar number confirms a copied terminal address and closes the card 
     assert.deepEqual(render(), [number]);
     assert.deepEqual(anchors, ["bottom_left"]);
     hovers.get(id)(true, cx);
+    hovers.get(id)(false, cx);
     advance(450);
+    assert.equal(redraws, 0);
+    assert.deepEqual(render(), [number]);
+    hovers.get(id)(true, cx);
+    assert.equal(redraws, 0);
+    advance(450);
+    assert.equal(redraws, 1);
     assert.deepEqual(render(), [number, address, path, "Click to copy terminal address"]);
     clicks.get(id)(null, cx);
     assert.deepEqual(copied, [address]);
@@ -345,7 +430,9 @@ test("the sidebar number confirms a copied terminal address and closes the card 
     hovers.get(id)(true, cx);
     advance(450);
     assert.deepEqual(render(), [number, address, path, "Click to copy terminal address"]);
+    const beforeLeave = redraws;
     hovers.get(id)(false, cx);
+    assert.equal(redraws, beforeLeave + 1);
   }
 });
 
@@ -1218,6 +1305,45 @@ test("Files skips hidden refreshes and discards the first A read after switching
   assert.equal(app.loading, null);
 });
 
+test("Files marks interrupted refreshes dirty when the tree is hidden", async (t) => {
+  for (const phase of ["between folders", "after folders", "after Git root lookup"]) {
+    await t.test(phase, async () => {
+      const folder = deferred();
+      const gitRoot = deferred();
+      let visible = true;
+      const read = [];
+      const scanned = [];
+      const { readMethods } = await moduleAt("../mods/xmux-files/files/reads.js", ["readMethods"], {
+        resolveGitRoot: async (cwd) => { read.push(cwd); return gitRoot.promise; },
+        readWorktreeStatus: async (top) => { scanned.push(top); return null; },
+      });
+      const place = { cwd: "/project", on: "remote", space: "space" };
+      const app = {
+        ...readMethods, key: JSON.stringify(place), folders: new Set(phase === "between folders" ? ["sub"] : []),
+        location: () => place, treeVisible: () => visible,
+        async loadFolder(path) { assert.equal(path, ""); await folder.promise; },
+      };
+      let job;
+      const cx = { notify() {}, spawn: (run) => { job = run(cx); } };
+      app.refresh(cx);
+      assert.equal(app.treeDirty, false);
+      if (phase === "after Git root lookup") {
+        folder.resolve();
+        await new Promise(setImmediate);
+        assert.deepEqual(read, [place.cwd]);
+      }
+      visible = false;
+      folder.resolve();
+      gitRoot.resolve(place.cwd);
+      await job;
+      assert.equal(app.treeDirty, true);
+      assert.equal(app.treeRequest, null);
+      assert.deepEqual(scanned, []);
+      if (phase !== "after Git root lookup") assert.deepEqual(read, []);
+    });
+  }
+});
+
 test("windowed scroll rows reach later entries and clamp after the list shrinks", async () => {
   const element = () => {
     const value = new Proxy({}, { get: () => () => value });
@@ -1247,6 +1373,59 @@ test("windowed scroll rows reach later entries and clamp after the list shrinks"
   drawn.length = 0;
   view.render("rows", rows.slice(0, 2));
   assert.deepEqual(drawn, [0, 1]);
+  assert.equal(view.offset, 0);
+  drawn.length = 0;
+  view.render("rows", rows);
+  assert(drawn.includes(0) && !drawn.includes(35));
+});
+
+test("windowed rows sync window mouse events only for their own left drag", async () => {
+  const element = () => {
+    const handlers = {};
+    const value = new Proxy({ handlers }, { get(target, key) {
+      if (key in target) return target[key];
+      return (...args) => {
+        if (key.startsWith("on_")) handlers[key] = args;
+        return value;
+      };
+    } });
+    return value;
+  };
+  const { ScrollRows } = await moduleAt("../lib/xmux/scroll-rows.js", ["ScrollRows"], {
+    div: element, v_flex: element, ScrollHandle: { new: () => ({}) }, Scrollbar: { vertical: element },
+  });
+  const view = new ScrollRows();
+  const handlers = view.render("rows", []).handlers;
+  const [hover] = handlers.on_hover;
+  const [pressButton, press] = handlers.on_mouse_down;
+  const [move] = handlers.on_window_mouse_move;
+  const [releaseButton, release] = handlers.on_window_mouse_up;
+  assert.equal(pressButton, "left");
+  assert.equal(releaseButton, "left");
+  const calls = [];
+  const cx = {};
+  view.afterScroll = (context) => calls.push(context);
+  move({ pressed_button: "left" }, cx);
+  release(null, cx);
+  assert.deepEqual(calls, []);
+  press();
+  move({ pressed_button: "right" }, cx);
+  move({}, cx);
+  assert.deepEqual(calls, []);
+  move({ pressed_button: "left" }, cx);
+  release(null, cx);
+  move({ pressed_button: "left" }, cx);
+  release(null, cx);
+  assert.deepEqual(calls, [cx, cx]);
+  assert.equal(view.dragging, false);
+  // Scrollbar drags can consume mouse_down; hovering the scroll area still starts tracking.
+  hover(true);
+  move({ pressed_button: "left" }, cx);
+  hover(false);
+  move({ pressed_button: "left" }, cx);
+  release(null, cx);
+  assert.deepEqual(calls, [cx, cx, cx, cx, cx]);
+  assert.equal(view.dragging, false);
 });
 
 test("Changes compares the Git image versions for each diff scope", async () => {
@@ -1262,6 +1441,113 @@ test("Changes compares the Git image versions for each diff scope", async () => 
   assert.deepEqual(refs("committed", {}, { base: "base" }), ["base:" + path, "HEAD:" + path]);
   assert.deepEqual(refs("commit", { previousPath: "old.png" }, { hash: "hash" }), ["hash^1:old.png", "hash:" + path]);
   assert.deepEqual(refs("patch", { added: true, after: "head" }), [null, "head:" + path]);
+});
+
+test("Changes reuses remote state until the branch changes or the repository is invalidated", async () => {
+  const { cachedQuery, invalidateQueries } = await moduleAt("../lib/xmux/query-cache.js",
+    ["cachedQuery", "invalidateQueries"], { shared: () => undefined });
+  const branches = [];
+  const { gitMethods } = await moduleAt("../mods/xmux-changes/git/repository.js", ["gitMethods"], {
+    cachedQuery, invalidateQueries, invalidateWorktreeStatus() {},
+    readCommitted: async () => [], readBranchAndRepo: async () => ({}),
+    readRemoteState: async (_git, branch) => {
+      branches.push(branch);
+      return { branch };
+    },
+    remoteAction: async (_git, state) => ({ kind: "pull", branch: state.branch }),
+  });
+  const app = {
+    ...gitMethods, source: { cwd: "/repo/subdir", on: "remote" },
+    settings: { limits: { files: 100 } }, root: "/repo", on: "remote",
+  };
+  app.context = app.contextKey();
+  const status = { branch: "main", oid: "head", upstream: null, ahead: 0, behind: 0 };
+  const read = () => app.readSidebarState(null, status, () => true);
+  await read();
+  await read();
+  assert.deepEqual(branches, ["main"]);
+  status.branch = "topic";
+  await read();
+  assert.equal(app.remoteState.branch, "topic");
+  assert.equal(app.remoteAction.branch, "topic");
+  app.invalidateRepository();
+  await read();
+  assert.deepEqual(branches, ["main", "topic", "topic"]);
+});
+
+test("Changes conflict previews use bounded text reads and retry recoverable errors", async () => {
+  let failure;
+  const { diffMethods } = await moduleAt("../mods/xmux-changes/views/diff.js", ["diffMethods"], {
+    isImage: () => false,
+    readPreviewText: async (source) => {
+      assert.deepEqual(source, { path: "/repo/conflict.txt", on: "remote" });
+      if (failure) throw failure;
+      return { text: "resolved" };
+    },
+    conflictRows: () => null,
+  });
+  const app = {
+    ...diffMethods, root: "/repo", on: "remote", path: "conflict.txt", scope: "unstaged",
+    selection: "conflict", diffToken: 0,
+    diffFile: () => ({ conflict: true, unstaged: true }), fullFile: () => false, isCurrent: () => true,
+    git: async () => ({ code: 0, stdout: "100644 abc 2\tconflict.txt\0" + "100644 def 3\tconflict.txt\0" }),
+    showLines(lines) { this.rows = lines; },
+  };
+  let job;
+  const cx = { notify() {}, spawn: (run) => { job = run(cx); } };
+  const load = async (code, message) => {
+    failure = code ? Object.assign(new Error(message), { code }) : null;
+    app.loadDiff(cx, true);
+    await job;
+  };
+  for (const code of ["limit", "changed", "transfer", "read", "unknown"]) {
+    await load(code, code === "limit" ? "File exceeds the 12 MiB preview limit." : "Cannot read.");
+    assert.equal(app.note, "Conflict: " + failure.message);
+    assert.equal(app.retryableSelection, code === "unknown" ? null : app.selection);
+  }
+  await load("binary");
+  assert.deepEqual(app.rows, ["Conflict: binary file, no text diff."]);
+  await load("missing");
+  assert.deepEqual(app.rows, ["Conflict: this file is no longer available."]);
+  await load();
+  assert.equal(app.retryableSelection, null);
+  assert.deepEqual(app.rows, ["No conflict markers left. Stage the file to mark it resolved."]);
+});
+
+test("JPEG preview retries beyond 64 KiB within the 512 KiB cap and SVG keeps its limit", async (t) => {
+  const home = await mkdtemp(tmpdir() + "/xmux-preview-image-");
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const jpeg = Buffer.alloc(2 + 2 * (2 + 65535) + 9);
+  jpeg.set([0xff, 0xd8]);
+  for (const offset of [2, 2 + 2 + 65535]) jpeg.set([0xff, 0xe1, 0xff, 0xff], offset);
+  jpeg.set([0xff, 0xc0, 0x00, 0x07, 0x08, 0x00, 0x40, 0x00, 0x80], jpeg.length - 9);
+  const { dimensions } = imageFormat;
+  assert.equal(dimensions(jpeg.subarray(0, 64 * 1024)), null);
+
+  const probes = [];
+  const exec = async (command, args) => {
+    if (args[2] === "preview-header") probes.push(Number(args[4]));
+    return promisify(execFile)(command, args, { maxBuffer: 8 * 1024 * 1024 })
+      .then(({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
+        ({ code, stdout, stderr }) => ({ code, stdout, stderr }));
+  };
+  const { readPreviewImage } = await moduleAt("../lib/xmux/preview-cache.js", ["readPreviewImage"],
+    { ...imageFormat, appHome: () => home, Buffer, createHash, exec });
+  const path = home + "/metadata.jpg";
+  await writeFile(path, jpeg);
+  const { kind, width, height } = await readPreviewImage({ path });
+  assert.deepEqual({ kind, width, height }, { kind: "jpeg", width: 128, height: 64 });
+  assert.deepEqual(probes.splice(0), [64 * 1024, jpeg.length]);
+
+  const large = home + "/large.jpeg";
+  await writeFile(large, Buffer.concat([jpeg, Buffer.alloc(512 * 1024)]));
+  await readPreviewImage({ path: large });
+  assert.deepEqual(probes.splice(0), [64 * 1024, 512 * 1024]);
+
+  const svg = home + "/large.svg";
+  await writeFile(svg, "<svg/>" + " ".repeat(64 * 1024));
+  await assert.rejects(readPreviewImage({ path: svg }), /64 KiB/);
+  assert.deepEqual(probes, []);
 });
 
 test("preview bounds reads at 12 MiB and reuses the transfer and cached bytes for the same version", async (t) => {
@@ -1313,6 +1599,28 @@ test("preview drops temporary data after an interrupted read or a changed workin
   fail = false;
   await assert.rejects(readPreviewText({ path }), { code: "changed" });
   assert.deepEqual(await readdir(`${home}/data/xmux-preview`), []);
+});
+
+test("saving a panel choice prunes deleted Spaces while keeping offline remote machines", async () => {
+  const key = "xmux.explicit-panels.v1";
+  const preferenceKey = (id) => JSON.stringify(["root", "panel", "stack", id]);
+  const state = new Map([[key, {
+    [preferenceKey("deleted")]: "files",
+    [preferenceKey("m4/live")]: "changes",
+    [preferenceKey("m4/deleted")]: "files",
+    [preferenceKey("m5/offline")]: "changes",
+    "{malformed": "files",
+  }]]);
+  const { rememberPanel } = await moduleAt("../lib/xmux/panel-preferences.js", ["rememberPanel"], {
+    spaces: () => [{ id: "active", active: true }, { id: "m4/live", machine: "m4" }],
+    shared: (name) => state.get(name), setShared: (name, value) => state.set(name, value),
+  });
+  rememberPanel({ id: "root" }, "panel", "stack", "files");
+  assert.deepEqual(state.get(key), {
+    [preferenceKey("active")]: "files",
+    [preferenceKey("m4/live")]: "changes",
+    [preferenceKey("m5/offline")]: "changes",
+  });
 });
 
 test("a panel is restored only after a choice and a deferred restore checks the current Space", async () => {
