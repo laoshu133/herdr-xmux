@@ -125,7 +125,8 @@ The tooltip above the number shows the Core terminal address on the first line
 and the current pane location on the second. The address is `t19m` locally or
 `machine/t19m` remotely.
 The pane location is `space/1` locally or `machine/space/1` remotely.
-Click the number to copy the terminal address for `hc`.
+Click the number to copy the terminal address for `hc`. Hold Shift while
+clicking to copy only the terminal ID, such as `t19m`.
 
 ```sh
 hc get t19m

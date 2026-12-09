@@ -721,8 +721,9 @@ export class Agents {
     });
   }
 
-  copyTerminalAddress(address, cx) {
-    cx.write_to_clipboard(address);
+  copyTerminalAddress(address, event, cx) {
+    const value = event?.modifiers?.shift ? address.slice(machinePrefix(address).length) : address;
+    cx.write_to_clipboard(value);
     this.pendingNumberHint = null;
     const hint = { address, state: "copied" };
     this.numberHint = hint;
@@ -750,9 +751,9 @@ export class Agents {
       .accessibility_label(`${location} · Copy terminal address ${a.address}`)
       .on_hover((hovered, cx) => this.hoverNumber(a.address, hovered, cx))
       .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-      .on_click((_event, cx) => {
+      .on_click((event, cx) => {
         cx.stop_propagation();
-        this.copyTerminalAddress(a.address, cx);
+        this.copyTerminalAddress(a.address, event, cx);
       })
       .child(number);
     const popup = Popup.new(`ag-location-${a.address}`, trigger).anchor("bottom_left");
@@ -761,7 +762,7 @@ export class Agents {
       return popup.content(hintBody(t).child(div().text_size(TEXT.small).text_color(t.foreground).child("Copied")));
     }
     if (this.numberHint.state === "open") {
-      return popup.content(locationHint(a.address, location, "Click to copy terminal address", t));
+      return popup.content(locationHint(a.address, location, "Click to copy address · Shift-click to copy ID", t));
     }
     return popup;
   }

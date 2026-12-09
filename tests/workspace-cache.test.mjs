@@ -383,9 +383,10 @@ test("the sidebar number confirms a copied terminal address and closes the card 
     TEXT, div: element, v_flex: element, Popup: { new: element },
   });
   const sidebar = new Agents();
-  for (const [address, space_name, number, path] of [
-    ["t19m", "ccc-mi", "1", "ccc-mi/1"],
-    ["m4/t2s", "x-music", "2.1", "m4/x-music/2.1"],
+  const copyHint = "Click to copy address · Shift-click to copy ID";
+  for (const [address, terminalID, space_name, number, path] of [
+    ["t19m", "t19m", "ccc-mi", "1", "ccc-mi/1"],
+    ["m4/t2s", "t2s", "x-music", "2.1", "m4/x-music/2.1"],
   ]) {
     const id = `ag-number-${address}`;
     const timers = [];
@@ -418,8 +419,8 @@ test("the sidebar number confirms a copied terminal address and closes the card 
     assert.equal(redraws, 0);
     advance(450);
     assert.equal(redraws, 1);
-    assert.deepEqual(render(), [number, address, path, "Click to copy terminal address"]);
-    clicks.get(id)(null, cx);
+    assert.deepEqual(render(), [number, address, path, copyHint]);
+    clicks.get(id)({ modifiers: { shift: false } }, cx);
     assert.deepEqual(copied, [address]);
     assert.deepEqual(render(), [number, "Copied"]);
     advance(2000);
@@ -429,10 +430,14 @@ test("the sidebar number confirms a copied terminal address and closes the card 
     hovers.get(id)(false, cx);
     hovers.get(id)(true, cx);
     advance(450);
-    assert.deepEqual(render(), [number, address, path, "Click to copy terminal address"]);
+    assert.deepEqual(render(), [number, address, path, copyHint]);
     const beforeLeave = redraws;
     hovers.get(id)(false, cx);
     assert.equal(redraws, beforeLeave + 1);
+    clicks.get(id)({ modifiers: { shift: true } }, cx);
+    assert.deepEqual(copied, [address, terminalID]);
+    assert.deepEqual(render(), [number, "Copied"]);
+    advance(2000);
   }
 });
 
