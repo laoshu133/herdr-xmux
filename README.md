@@ -159,6 +159,33 @@ Cache lifetimes are 10 minutes for CLI availability and provider detection,
 lists cache for 60 seconds and details for 30 seconds. Use **Refresh** after
 changing accounts or permissions.
 
+## Local diagnostics
+
+Run `node scripts/diagnostics.mjs` from the checkout to read XMux events in
+time order as JSON Lines. It honors `HERDR_APP_HOME`. No output means there
+are no recorded events. Review paths, branch names and error summaries
+before sharing the output.
+
+The sidebar records PR/MR refresh failures and recoveries. Git root and
+status reads report once per shared operation, so the mod that records
+recovery can differ from the one that recorded failure. Each local store
+keeps at most 100 events and 64 KiB of UTF-8 JSON under `xmux.diagnostics.v1`.
+Writes discard events older than seven days. The first operation after
+startup or a day without a sweep also checks for expired events. Inactive
+stores are cleaned on next use.
+
+Identical failures write at most once per minute. All mods in a runtime
+share a rolling limit of ten diagnostic writes per minute. Excess events
+are counted in memory and reported as `suppressedBefore` on the next
+recorded event. Counts and recovery tracking use the last 100 active
+failures in memory and reset on restart. Persisted history survives.
+
+For new operations, register the consumer in `scripts/sync-common.mjs` and
+call `recordResult(operation, place, started, error, stage)` from the owner
+of the operation on both success and failure. Use a stable operation name,
+a start time in milliseconds and a short safe error. Keep arguments, API
+payloads and credentials out of logs. Cache hits need no instrumentation.
+
 ## Shared mod code
 
 Herdr confines each mod's imports to its own directory, including imports

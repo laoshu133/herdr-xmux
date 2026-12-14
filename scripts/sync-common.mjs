@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 // Herdr confines imports to each mod. Keep one source and materialize only the
 // modules each mod uses; --check detects stale copies without rewriting them.
 const root = new URL("../", import.meta.url);
+const worktreeMods = ["xmux-sidebar", "xmux-status", "xmux-files", "xmux-changes"];
 const targets = {
   "file-preview.js": ["xmux-files", "xmux-changes"],
   "image-format.js": ["xmux-files", "xmux-changes"],
@@ -18,7 +19,8 @@ const targets = {
   "hosting.js": ["xmux-branch-pr", "xmux-branch-issue", "xmux-sidebar"],
   "context.js": ["xmux-status", "xmux-tabs", "xmux-sidebar", "xmux-new-menu", "xmux-changes", "xmux-branch-pr", "xmux-branch-issue"],
   "query-cache.js": ["xmux-files", "xmux-changes", "xmux-branch-pr", "xmux-branch-issue", "xmux-sidebar", "xmux-status"],
-  "git-status.js": ["xmux-sidebar", "xmux-status", "xmux-files", "xmux-changes"],
+  "git-status.js": worktreeMods,
+  "diagnostics.js": worktreeMods,
   "code-viewer.js": ["xmux-files", "xmux-changes"],
   "tab-title.js": ["xmux-tabs", "xmux-sidebar", "xmux-quick-dialog", "xmux-files", "xmux-picker"],
   "file-menu.js": ["xmux-files", "xmux-changes", "xmux-branch-pr"],

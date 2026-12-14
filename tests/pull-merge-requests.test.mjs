@@ -26,6 +26,42 @@ function context() {
 }
 function deferred() { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; }
 
+test("sidebar retains refresh failures and recovery without blocking polling", async () => {
+  const store = new Map();
+  const localStorage = { getItem: k => store.get(k), setItem: (k, v) => store.set(k, v) };
+  const { recordResult } = await moduleAt("../lib/xmux/diagnostics.js", ["recordResult"], { localStorage });
+  const { PRStatusObserver } = await moduleAt("../mods/xmux-sidebar/git/pr-status.js",
+    ["PRStatusObserver"], { recordResult, configureQueries() {} });
+  const observer = new PRStatusObserver();
+  const cx = context();
+  const poll = async () => {
+    observer.checked.clear();
+    observer.refresh([{ folder: "/repo", branch: "main" }], cx);
+    await cx.tasks.pop();
+  };
+  observer.lookup = async () => [];
+  await poll();
+  assert.equal(store.size, 0);
+  const fail = async (_, trace) => {
+    trace.stage = "github list";
+    throw new Error("EOF https://example.org/private Bearer secret");
+  };
+  observer.lookup = fail;
+  await poll();
+  await poll();
+  observer.lookup = async () => [];
+  await poll();
+  const rows = JSON.parse(store.get("xmux.diagnostics.v1"));
+  assert.deepEqual(rows.map(r => r.event), ["failed", "recovered"]);
+  assert.equal(rows[0].stage, "github list");
+  assert.equal(rows[1].count, 2);
+  assert.equal(rows[0].error, "EOF [redacted] [redacted]");
+  localStorage.setItem = () => { throw new Error("disk full"); };
+  observer.lookup = fail;
+  await poll();
+  assert.match([...observer.entries.values()][0].error, /EOF/);
+});
+
 async function gitlabFixture(override) {
   const calls = [];
   const respond = async (endpoint, options) => {

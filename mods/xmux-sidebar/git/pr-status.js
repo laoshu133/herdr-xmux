@@ -1,6 +1,7 @@
 // Read-only PR discovery for each [machine, checkout]. This observer is separate
 // from space rendering so frequent redraws never launch Git or hosting CLI commands.
 import { exec } from "herdr";
+import { recordResult } from "../shared/diagnostics.js";
 import { loadPRSettings } from "../shared/pr-settings.js";
 import { resolveProvider, repositoryTarget, repositoryKey, requestKey, decodeBinding } from "../shared/provider.js";
 import { cliExec, hostingApi, apiPages, queryString } from "../shared/hosting.js";
@@ -77,15 +78,18 @@ export class PRStatusObserver {
           if (!this.isCurrent(key, place)) continue;
           this.checked.set(key, { at: Date.now(), branch: place.branch });
           const previous = this.entries.get(key);
+          const started = Date.now();
+          const trace = { stage: "git" };
           let next;
           try {
-            next = { prs: await this.lookup(place), branch: place.branch, updated: Date.now() };
+            next = { prs: await this.lookup(place, trace), branch: place.branch, updated: Date.now() };
           } catch (error) {
             // Reuse the last successful results for a failed refresh on the same branch.
             next = { prs: previous?.branch === place.branch ? previous.prs : [],
-              branch: place.branch, error: error.message, updated: previous?.updated };
+              branch: place.branch, error: String(error?.message || error), updated: previous?.updated };
           }
           if (!this.isCurrent(key, place)) continue;
+          recordResult("sidebar.pr-refresh", place, started, next.error, trace.stage);
           this.entries.set(key, next);
           if (visible() && (previous?.branch !== next.branch || previous?.error !== next.error ||
               JSON.stringify(previous?.prs) !== JSON.stringify(next.prs))) cx.notify();
@@ -102,9 +106,11 @@ export class PRStatusObserver {
     return this.places.has(key) && this.places.get(key).branch === place.branch;
   }
 
-  async lookup(place) {
-    const git = (args) =>
-      exec("git", ["--no-optional-locks", ...args], { cwd: place.folder, on: place.machine });
+  async lookup(place, trace = {}) {
+    const git = (args) => {
+      trace.stage = "git " + args[0];
+      return exec("git", ["--no-optional-locks", ...args], { cwd: place.folder, on: place.machine });
+    };
     const head = await git(["symbolic-ref", "--quiet", "--short", "HEAD"]);
     if (head.code !== 0) {
       if (head.code === 1 || /not a git repository/i.test(head.stderr ?? "")) return [];
@@ -116,11 +122,13 @@ export class PRStatusObserver {
     const association = await git(["config", "--get", `branch.${branch}.herdr-pr`]);
     if (association.code !== 0 && association.code !== 1)
       throw new Error("Cannot read PR association");
+    trace.stage = "settings";
     const { tools, hosts } = await cachedQuery("pr-cli-settings", PR_POLL_MS, async () =>
       (await loadPRSettings()).settings,
     );
     const binding = decodeBinding(association.stdout?.trim());
     const fetchOne = async (provider, repo, number) => {
+      trace.stage = provider.kind + " view";
       if (provider.kind === "github") {
         const pr = await this.query(["pr", "view", String(number), "--repo", repositoryTarget(provider, repo), "--json", PR_FIELDS], provider, tools);
         return { ...pr, provider, repository: repo };
@@ -139,6 +147,7 @@ export class PRStatusObserver {
       const result = await git(["remote", "get-url", name]);
       if (result.code !== 0) throw new Error("Cannot read Git remote URL");
       try {
+        trace.stage = "resolve provider";
         const provider = await resolveProvider(result.stdout, { tools, hosts });
         repositories.set(repositoryKey(provider), provider);
       } catch (e) {
@@ -174,13 +183,16 @@ export class PRStatusObserver {
             return mr;
           });
         }
-      } catch (e) { failures.push(e); continue; }
+      } catch (e) { failures.push({ error: e, stage: provider.kind + " list" }); continue; }
       for (const pr of found) {
         if (pr.headRefName === branch && knownHeads.has(repositoryKey(provider, pr.headRepository?.nameWithOwner).toLowerCase()))
           candidates.push({ ...pr, provider, repository });
       }
     }
-    if (!candidates.length && failures.length) throw failures[0];
+    if (!candidates.length && failures.length) {
+      trace.stage = failures[0].stage;
+      throw failures[0].error;
+    }
     const matches = [...new Map(candidates.map(pr => [requestKey(pr), pr])).values()]
       .sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
     const open = matches.filter(pr => pr.state === "OPEN");

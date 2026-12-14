@@ -9,6 +9,7 @@ import * as hostingCli from "../lib/xmux/hosting-cli.js";
 import * as imageFormat from "../lib/xmux/image-format.js";
 
 async function moduleAt(path, names, deps = {}, clock = Date) {
+  if (path.endsWith("/git-status.js")) deps = { recordResult() {}, ...deps };
   const source = (await readFile(new URL(path, import.meta.url), "utf8"))
     .replace(/^(?:import|export \{)[\s\S]*?;\n/gm, "").replace(/^export (?:default )?/gm, "");
   return new Function("deps", "Date", `const { ${Object.keys(deps).join(",")} } = deps;\n${source}\nreturn {${names.join(",")}};`)(deps, clock);
@@ -114,6 +115,24 @@ test("Files, Changes and the status footer share Git scans within one machine an
   assert.equal(changes.readWorktreeStatus(root, "m4"), remote);
   await files.readWorktreeStatus(root, null);
   assert.equal(calls.length, 4);
+});
+
+test("one shared Git failure can recover under another mod", async () => {
+  let calls = 0;
+  const exec = () => ++calls === 1 ? { code: 1, stderr: "offline" } : { code: 0, stdout: "" };
+  const events = [];
+  const [files, sidebar] = await Promise.all(["xmux-files", "xmux-sidebar"].map(async mod => {
+    const localStorage = { getItem: () => null, setItem: (_, value) => events.push([mod, JSON.parse(value)[0].event]) };
+    const { recordResult } = await moduleAt(`../mods/${mod}/shared/diagnostics.js`, ["recordResult"], { localStorage });
+    return moduleAt(`../mods/${mod}/shared/git-status.js`, ["readWorktreeStatus"], { exec, recordResult });
+  }));
+  const first = files.readWorktreeStatus("/diagnostics", null);
+  assert.equal(first, sidebar.readWorktreeStatus("/diagnostics", null));
+  await assert.rejects(first, /offline/);
+  await sidebar.readWorktreeStatus("/diagnostics", null);
+  await files.readWorktreeStatus("/diagnostics", null);
+  assert.equal(calls, 2);
+  assert.deepEqual(events, [["xmux-files", "failed"], ["xmux-sidebar", "recovered"]]);
 });
 
 test("an invalidated Git scan finishes without restarting or borrowing its timer", async () => {

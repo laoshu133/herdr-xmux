@@ -1,5 +1,6 @@
 // Generated from lib/xmux/git-status.js. Run node scripts/sync-common.mjs.
 import { exec } from "herdr";
+import { recordResult } from "./diagnostics.js";
 
 // Herdr shares its JS global across mods. Keep full scans in memory, including
 // large worktrees whose file lists would not fit the shared metadata cache.
@@ -53,6 +54,8 @@ function memoize(cache, key, timer, timeout, ttl, read) {
   }
   let entry = cache.get(key);
   if (!entry) {
+    const operation = cache === roots ? "git.root" : "git.status";
+    const [machine, folder] = JSON.parse(key);
     entry = { started: now, until: now + timeout + 1000 };
     const expiry = new Promise((_, reject) => {
       entry.expire = () => {
@@ -66,11 +69,13 @@ function memoize(cache, key, timer, timeout, ttl, read) {
       entry.expire = null;
       const current = cache.get(key);
       if (current !== entry) return current ? current.promise : result;
+      recordResult(operation, { machine, folder }, now);
       entry.until = Date.now() + ttl(Date.now() - now, result);
       return result;
     }, (error) => {
       entry.expire = null;
       if (cache.get(key) === entry) cache.delete(key);
+      recordResult(operation, { machine, folder }, now, error);
       throw error;
     });
     cache.set(key, entry);
