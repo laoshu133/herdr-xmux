@@ -1,10 +1,11 @@
 import { View, div, svg, image } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
-import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared } from "herdr";
+import { h_flex, v_flex, ScrollHandle } from "gpui-base";
+import { theme, spaces, panes, exec, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared } from "herdr";
 
 // The last agents each machine reported, shown at once while knownAgents() checks again.
 const KNOWN = "new-menu.agents";
 
+import { menuAgents, resolveAgy } from "./agents.js";
 import { openTerminalTab } from "./shared/context.js";
 
 function shortcut(name) {
@@ -29,12 +30,14 @@ export default class NewMenu extends View {
     const machine = spaces().find(s => s.id === props()?.space)?.machine ?? spaces().find(s => s.active)?.machine;
     const where = machine ?? "";
     this.agents = shared(KNOWN)?.[where] ?? [];
+    this.suggestionDraw = Math.random(); // Keep the suggestion stable during keyboard navigation.
+    this.scroll = ScrollHandle.new();
     this.selected = 0;
     this.handle = cx.focus_handle();
     this.handle.focus();
     cx.spawn(async cx => {
       try {
-        this.agents = await knownAgents({ on: machine });
+        this.agents = await resolveAgy(await knownAgents({ on: machine }), machine, exec);
         setShared(KNOWN, { ...shared(KNOWN), [where]: this.agents });
       }
       catch { this.failed = true; }
@@ -57,8 +60,7 @@ export default class NewMenu extends View {
   render() {
     const t = theme();
     const space = spaces().find(s => s.id === props()?.space) ?? spaces().find(s => s.active);
-    const installed = this.agents.filter(a => a.installed);
-    const choices = this.failed ? installed : [...installed, ...this.agents.filter(a => !a.installed).slice(0, 2)];
+    const { installed, choices } = menuAgents(this.agents, this.failed, this.suggestionDraw);
     const items = [
       { key: "terminal", enabled: true, action: () => openTerminalTab(space) },
       ...installed.map(agent => ({ key: agent.key, enabled: true, action: () => openTerminalTab(space, { argv: agent.run }) })),
@@ -67,8 +69,13 @@ export default class NewMenu extends View {
       { key: "worktree-open", enabled: Boolean(space), action: () => openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "open" } }) },
     ];
     this.selected = Math.min(this.selected, items.length - 1);
-    return v_flex().min_h(0).w_full().h(Math.min(491, 167 + Math.max(1, choices.length + (this.failed ? 1 : 0)) * 31)).bg(t.popover).p(5).text_size(12.8)
+    const status = this.failed ? "Could not check installed agents" : !this.agents.length ? "Checking installed agents…" : "";
+    // ScrollHandle indexes direct children, including the heading, status and divider.
+    const rows = ["terminal", null, ...choices.map(a => a.key), ...(status ? [null] : []), null, "space", "worktree", "worktree-open"];
+    const available = Math.max(1, globalThis.window.viewport_size().height - 20);
+    return v_flex().min_h(0).w_full().max_h(Math.min(available, 512)).bg(t.popover).p(5).text_size(12.8)
       .id("new-menu").track_focus(this.handle)
+      .overflow_y_scrollbar().mode("scrolling").track_scroll(this.scroll)
       .on_key_down((e, cx) => {
         if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
         if (["up", "down"].includes(e.key)) {
@@ -78,6 +85,7 @@ export default class NewMenu extends View {
             this.selected = (this.selected + direction + items.length) % items.length;
             if (items[this.selected].enabled) break;
           }
+          this.scroll.scroll_to_item(rows.indexOf(items[this.selected].key));
           cx.notify();
           return;
         }
@@ -91,13 +99,12 @@ export default class NewMenu extends View {
         this.choose(items.find(item => item.key === agent.key));
       })
       .child(this.row("terminal", svg("icons/shell.svg").size(14), "Terminal", items[0].action, shortcut("tab.new"), true, this.selected === 0))
-      .child(div().px(9).pt(8).pb(4).text_size(11).text_color(t.dim).child("Start an agent"))
-      .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar().mode("scrolling")
-        .children(choices.map((a, i) => this.row(a.key, a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14), a.name,
+      .child(div().flex_none().px(9).pt(8).pb(4).text_size(11).text_color(t.dim).child("Start an agent"))
+      .children(choices.map((a, i) => this.row(a.key, a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14), a.name,
           items.find(item => item.key === a.key)?.action, a.installed ? (i < 9 ? String(i + 1) : "") : "not installed", a.installed,
           a.installed && items[this.selected]?.key === a.key)))
-        .when(this.failed || this.agents.length === 0, el => el.child(div().px(9).py(6).text_color(t.dim).child(this.failed ? "Could not check installed agents" : "Checking installed agents…"))))
-      .child(div().h(1).mx(4).my(5).bg(t.border))
+      .when(Boolean(status), el => el.child(div().flex_none().px(9).py(6).text_color(t.dim).child(status)))
+      .child(div().flex_none().h(1).mx(4).my(5).bg(t.border))
       .child(this.row("space", div().w(14).child("+"), "New space", items.find(item => item.key === "space").action, shortcut("space.new"), true, items[this.selected]?.key === "space"))
       .child(this.row("worktree", svg("mods/workspace-chrome/branch.svg").size(14), "New worktree…", items.find(item => item.key === "worktree").action, "", Boolean(space), items[this.selected]?.key === "worktree"))
       .child(this.row("worktree-open", svg("mods/workspace-chrome/branch.svg").size(14), "Open worktree\u2026", items.find(item => item.key === "worktree-open").action, "", Boolean(space), items[this.selected]?.key === "worktree-open"));

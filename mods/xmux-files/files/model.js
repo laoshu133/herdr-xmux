@@ -69,6 +69,15 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 // shortcut: an image inside a paragraph, list or table, or from the web, is left to TextView;
 // split those out too if they need to show.
 export function markdownBlocks(text, folder) {
+  // Only a leading, closed YAML mapping is metadata. Leave thematic breaks in the body alone.
+  const header = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text);
+  if (header && /^[^\s#:][^:\r\n]*:(?:[ \t]|$)/m.test(header[1])) {
+    return [{ type: "metadata", text: header[1].replace(/\r\n/g, "\n") }, ...markdownBody(text.slice(header[0].length), folder)];
+  }
+  return markdownBody(text, folder);
+}
+
+function markdownBody(text, folder) {
   return mermaidBlocks(text).flatMap((block) => {
     if (block.type !== "text") return [block];
     const blocks = [];

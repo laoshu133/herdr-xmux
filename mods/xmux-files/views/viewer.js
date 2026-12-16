@@ -25,7 +25,7 @@ import { foundEditors } from "../actions/outside.js";
 import { readWorktreeStatus, resolveGitRoot } from "../shared/git-status.js";
 import { fileIcon, isLight } from "../shared/file-icons.js";
 import { readPreviewImage, readPreviewText, retainPreview } from "../shared/preview-cache.js";
-import { TEXT, FileIcon, Markdown, Message, MenuButton, TextButton, codeFont, codeSize } from "./ui.js";
+import { TEXT, FileIcon, Markdown, Metadata, Message, MenuButton, TextButton, codeFont, codeSize } from "./ui.js";
 
 
 const IMAGE_PAD = 16;
@@ -480,6 +480,8 @@ export const viewerMethods = {
             ? this.previewImage(block)
             : block.type === "mermaid"
               ? this.previewMermaid(block, i)
+            : block.type === "metadata"
+              ? Metadata(`viewer-metadata-${this.viewerId}`, block.text)
             : Markdown(`viewer-md-${this.viewerId}-${i}`, block.text).on_link_click((url, cx) => this.followLink(url, cx)),
         ),
       );

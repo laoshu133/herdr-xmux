@@ -192,6 +192,16 @@ export function Message(text, error = false) {
     .child(text);
 }
 
+// Keep YAML values literal while allowing long descriptions to wrap.
+export function Metadata(id, text) {
+  const lines = text.split("\n").map(line => line
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/^ +/, spaces => "&nbsp;".repeat(spaces.length))
+    .replace(/^([^\s#:][^:]*:)(?=\s|$)/, "<strong>$1</strong>"));
+  return div().w_full().min_w(0).flex_none().border_1().border_color(theme().border).rounded(6).px(12).py(8)
+    .child(TextView.html(id, `<p>${lines.join("<br>")}</p>`).text_size(TEXT.small).w_full().min_w(0).scrollable(false).selectable(true));
+}
+
 // Rendered Markdown, selectable, in Herdr's own TextView, the way its PR mod shows a description.
 export const Markdown = (id, text) =>
   TextView.markdown(id, text).text_size(TEXT.body).w_full().min_w(0).scrollable(false).selectable(true);
