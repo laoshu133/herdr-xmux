@@ -6,8 +6,18 @@ const source = await readFile(new URL("../mods/xmux-sidebar/views/child-preview.
 const load = new Function("api", `
   const { panes, terminals, spaces, run, closeOverlay } = api;
   ${source.replace(/^import .+;\n/gm, "").replace(/^export /gm, "")}
-  return { ChildPreview, placeKeptTabs };
+  return { ChildPreview, placeKeptTabs, previewOrigin };
 `);
+
+test("preview shows a bare child ID and qualifies only remote parents", () => {
+  const { previewOrigin } = load({});
+  assert.equal(previewOrigin("t3", "Task", { address: "t1" }), "t3 from t1");
+  assert.equal(previewOrigin("m5/t3", "Task", { address: "t1" }), "t3 from t1");
+  assert.equal(previewOrigin("m5/t3", "Task", { address: "m5/t1" }), "t3 from m5/t1");
+  assert.equal(previewOrigin("m5/t3", "Task", { address: "m5/t1", name: "Build" }), "t3 from m5/Build");
+  assert.equal(previewOrigin("m5/t3", "t3", { address: "m5/t1" }), "from m5/t1");
+  assert.equal(previewOrigin("m5/t3", "Task"), "t3");
+});
 
 function openTerminal({ terminal = "t3", panes = [], terminals = [], spaces = [] }) {
   const calls = [];

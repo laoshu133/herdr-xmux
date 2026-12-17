@@ -55,6 +55,17 @@ export function keepChildTerminal(terminal, destination, target = null) {
   run("terminal.keep", { terminal });
 }
 
+function previewOrigin(terminal, title, parent) {
+  const id = terminal?.split("/").pop();
+  const child = title === terminal || title === id ? "" : id;
+  if (!parent) return child;
+  // Local addresses are bare. Keep the remote prefix even for named parents.
+  const prefix = parent.address.slice(0, parent.address.lastIndexOf("/") + 1);
+  const label = parent.name || parent.address;
+  const source = label.startsWith(prefix) ? label : prefix + label;
+  return child ? `${child} from ${source}` : `from ${source}`;
+}
+
 export class ChildPreview {
   init(_given, cx) {
     const { overlay, terminal } = props() ?? {};
@@ -102,7 +113,9 @@ export class ChildPreview {
     const allPanes = panes();
     const hasPane = allPanes.some(pane => pane.terminal === terminal);
     const keep = hasPane ? null : keepDestination(terminal, allPanes, allTerminals, spaces());
-    const title = entry?.name || (entry ? floatingTerminalTitle(entry) : terminal);
+    const rawTitle = entry?.name || (entry ? floatingTerminalTitle(entry) : terminal);
+    const title = rawTitle === terminal ? terminal?.split("/").pop() : rawTitle;
+    const origin = previewOrigin(terminal, title, parent);
 
     return dialogTitlebar(t, "child-preview-title")
       .track_focus(this.focus)
@@ -115,7 +128,7 @@ export class ChildPreview {
       .child(h_flex().min_w(0).flex_1().gap(8).items_center()
         .child(div().min_w(0).truncate().tooltip(title).child(title))
         .when(Boolean(STATUS[status]), bar => bar.child(div().flex_none().text_color(t[status] ?? t.dim).child(STATUS[status])))
-        .when(Boolean(parent), bar => bar.child(div().min_w(0).truncate().text_color(t.dim).child(`from ${parent.name || parent.address}`))))
+        .when(Boolean(origin), bar => bar.child(div().min_w(0).truncate().text_color(t.dim).tooltip(origin).child(origin))))
       .when(Boolean(hasPane || keep), bar => bar.child(dialogTitlebarButton(t, "keep", hasPane ? "↗ go to" : "↗ keep",
         hasPane ? "Go to terminal" : "Keep as a tab", () => this.openTerminal())))
       .child(dialogTitlebarButton(t, "close", "×", "Close preview (Esc)", () => closeOverlay(this.overlay)));
