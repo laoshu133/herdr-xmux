@@ -1683,3 +1683,16 @@ test("a panel is restored only after a choice and a deferred restore checks the 
   scheduled();
   assert.equal(calls.length, 2);
 });
+
+test("the tab bar and Space row open the menu by default and a terminal on Shift-click", async () => {
+  const calls = [];
+  const space = { id: "target" };
+  const { newTabClick } = await moduleAt("../lib/xmux/new-terminal.js", ["newTabClick"], {
+    openOverlay: overlay => calls.push([overlay.mod, overlay.props.space]),
+    openTerminalTab: target => calls.push(["terminal", target.id]),
+  });
+  newTabClick(space, { modifiers: { shift: false } });
+  newTabClick(space, { modifiers: { shift: true } });
+  newTabClick(space);
+  assert.deepEqual(calls, [["xmux-new-menu", "target"], ["terminal", "target"], ["xmux-new-menu", "target"]]);
+});

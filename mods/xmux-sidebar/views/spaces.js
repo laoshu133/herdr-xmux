@@ -15,7 +15,6 @@ import {
   watchFolder,
   window,
   layout,
-  focused,
 } from "herdr";
 import { requestNumber } from "../shared/provider.js";
 import { PRStatusObserver, prPlaceKey, prAppearance } from "../git/pr-status.js";
@@ -25,7 +24,7 @@ import { loadSettings, duration } from "../shared/settings.js";
 import { findNode } from "./find-node.js";
 import { TEXT, Icon, IconButton, Badge, Rail, SPACE_ROW, SectionHeader, SectionChevron, SpaceRow, SpaceRowContents } from "./ui.js";
 import { ScrollRows } from "../shared/scroll-rows.js";
-import { newTerminalClick } from "./new-terminal.js";
+import { NEW_TAB_HINT, newTabClick } from "../shared/new-terminal.js";
 
 const rowHeight = ({ tree }) => (tree ? 28 : SPACE_ROW.height);
 
@@ -727,7 +726,7 @@ export class Spaces {
             .justify_center()
             .text_color(t.dim)
             .cursor_pointer()
-            .tooltip("New terminal · Shift-click for more")
+            .tooltip(NEW_TAB_HINT)
             .on_mouse_down("left", (_e, cx) => {
               this.pressed = null;
               cx.stop_propagation();
@@ -735,7 +734,7 @@ export class Spaces {
             .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
             .on_click((event, cx) => {
               cx.stop_propagation();
-              newTerminalClick(w, focused(), event);
+              newTabClick(w, event);
             })
             .child(Icon("plus", 13)),
         ),

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 const root = new URL("../", import.meta.url);
 const worktreeMods = ["xmux-sidebar", "xmux-status", "xmux-files", "xmux-changes"];
 const targets = {
+  "new-terminal.js": ["xmux-tabs", "xmux-sidebar"],
   "file-preview.js": ["xmux-files", "xmux-changes"],
   "image-format.js": ["xmux-files", "xmux-changes"],
   "preview-cache.js": ["xmux-files", "xmux-changes"],

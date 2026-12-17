@@ -43,7 +43,8 @@ preserves custom bindings.
 | `Cmd+T` | Open a terminal in the active directory. |
 | `Cmd+D` / `Shift+Cmd+D` | Split right / down. |
 
-Click `+` for a terminal or Shift-click it for the terminal and Agent menu.
+Click `+` on a sidebar Space row or the tab bar to open the quick creation menu.
+Shift-click the same button to open a terminal directly in that Space.
 The sidebar collapses to a 48px rail. On macOS the tabs clear the window
 buttons when the sidebar is collapsed or hidden.
 

@@ -2,7 +2,7 @@
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, panes, focused, run, openOverlay, setShared, theme, window, shared, layout, settings } from "herdr";
-import { openTerminalTab } from "../shared/context.js";
+import { NEW_TAB_HINT, newTabClick } from "../shared/new-terminal.js";
 import { TEXT, Icon, IconButton, DropLine } from "./ui.js";
 import { automaticTabTitle, tabLead } from "../shared/tab-title.js";
 
@@ -31,19 +31,9 @@ const contains = (bounds, point) =>
   point.y <= bounds.y + bounds.height;
 
 
-function openNewMenu(space) {
-  openOverlay({
-    mod: "xmux-new-menu",
-    kind: "popup",
-    width: 250,
-    height: 512,
-    props: { space: space?.id },
-  });
-}
-
 export const tabBarMethods = {
   openNewMenu() {
-    openNewMenu(spaces().find((space) => space.active));
+    newTabClick(spaces().find((space) => space.active));
   },
 
   // A small button that ignores the click a drag's release can leave behind.
@@ -278,10 +268,9 @@ export const tabBarMethods = {
   // Dropping a tab on the + puts it last.
   newTabButton(tabs) {
     const asLast = (event) => ({ ...event, local_position: { x: Infinity } });
-    return this.simple("tab-new", Icon("plus", 14), "New terminal · Shift-click for more", (event) => {
+    return this.simple("tab-new", Icon("plus", 14), NEW_TAB_HINT, (event) => {
       const space = spaces().find((s) => s.active);
-      if (event.modifiers?.shift) openNewMenu(space);
-      else openTerminalTab(space, {}, focused());
+      newTabClick(space, event);
     })
       .when(tabs.length > 0, (el) => el.ml(NEW_TAB_GAP))
       .on_mouse_move((event, cx) => {
