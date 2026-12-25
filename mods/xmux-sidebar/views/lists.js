@@ -2,7 +2,10 @@
 // each space's tabs and agents under it, and Agents. With `combined: false` in the settings: the
 // two lists one above the other, as two blocks of this mod would draw them.
 import { v_flex, h_flex } from "gpui-base";
-import { panes, spaces, nextCommand, theme, setAgentOrder, setShared } from "herdr";
+import { checking, machines, panes, spaces, nextCommand, theme, setAgentOrder, setShared } from "herdr";
+import { hasStarted, startupReady, cleanStartup } from "../state/startup.js";
+import { SpaceFolds, needsAttention } from "../state/folds.js";
+import { watchRelease } from "../interactions/drag.js";
 import { Spaces } from "./spaces.js";
 import { Agents } from "./agents.js";
 import { TEXT, Badge, IconButton, SpaceTreeRows, SPACE_ROW } from "./ui.js";
@@ -11,6 +14,8 @@ const TABS = ["spaces", "agents"];
 
 export class Lists {
   init(props, cx) {
+    this.awaitingStartup = !checking() && !hasStarted(globalThis);
+    this.folds = new SpaceFolds(localStorage);
     this.spaces = new Spaces();
     this.spaces.init(props, cx);
     this.spaces.prVisible = () => this.tab === "spaces" || !this.spaces.settings.combined;
@@ -42,16 +47,27 @@ export class Lists {
       .min_h(0)
       .bg(t.chrome)
       .text_size(TEXT.body)
-      .on_mouse_move((event, cx) => this.agents.moveTabDrag(event, cx))
-      .on_mouse_up("left", (event, cx) => this.agents.releaseTabDrag(event, cx))
       .on_mouse_down_out((_event, cx) => this.agents.cancelTabDrag(cx))
       .on_size_change((size, cx) => this.spaces.resized(size, cx));
+    watchRelease(root, () => this.agents.tabDrag, cx => this.agents.cancelTabDrag(cx));
     this.spaces.under = null;
     this.spaces.quiet = null;
     this.spaces.above = null;
     const spaceList = spaces();
     const paneList = panes();
     const view = this.agents.readView(cx, spaceList, paneList);
+    if (this.awaitingStartup && this.spaces.inventoryReady) {
+      const layouts = machines();
+      if (hasStarted(globalThis)) this.awaitingStartup = false;
+      if (startupReady(globalThis, this.spaces.machines, layouts)) {
+        this.awaitingStartup = false;
+        cleanStartup(localStorage, this, view, layouts, this.agents.dynamicGroups(view));
+      }
+    }
+    if (this.spaces.settings.combined && !view.preview) {
+      const tab = view.focus?.tab;
+      this.folds.follow(tab, view.tabs.get(tab)?.space.id);
+    }
     const navigation = {
       tab: this.spaces.settings.combined || collapsed ? this.tab : "spaces",
       order: view.list.map((agent) => agent.address),
@@ -111,13 +127,24 @@ export class Lists {
     // Every tab shows: a tab with agents as its agents, any other as itself.
     const shownTab = view.preview ? null : view.focus?.tab;
     const plain = (tab) => !agentsByTab.has(tab.id);
-    this.spaces.under = ({ w, tree, kids }) => {
+    const foldable = [];
+    this.spaces.under = (row) => {
+      const { w, tree, kids } = row;
       const items = w.tabs.flatMap((tab) =>
         plain(tab)
           ? tab.settled ? [] : [{ tab }]
           : agentsByTab.get(tab.id).filter((a) => !pins.has(a.address)).map((a) => ({ a })),
       );
       order.push(...items.filter((x) => x.a).map((x) => x.a.address));
+      if (!items.length) return [];
+      foldable.push(w.id);
+      const closed = this.folds.has(w.id);
+      row.fold = {
+        closed, count: items.length,
+        alert: closed && needsAttention(items, view.trees),
+        toggle: all => this.folds.toggle(w.id, all ? foldable : undefined),
+      };
+      if (closed) return [];
       const before = tree ? [tree.startsWith("└") ? "" : "│"] : [];
       const branches = items.map(x => x.a
         ? this.agents.agentWithSubs(x.a, nested, t)
@@ -127,8 +154,8 @@ export class Lists {
     };
     // One row lit: a space whose focused agent or tab shows beneath it leaves it to that row.
     this.spaces.quiet = (w) =>
-      Boolean(view.preview) || focusedSpaces.has(w.id) ||
-      w.tabs.some((tab) => tab.id === shownTab && plain(tab));
+      Boolean(view.preview) || (!this.folds.has(w.id) && (focusedSpaces.has(w.id) ||
+      w.tabs.some((tab) => tab.id === shownTab && plain(tab))));
     const body = this.spaces.body(t, false, spaceList, paneList);
     setAgentOrder(order);
     return root.child(body);

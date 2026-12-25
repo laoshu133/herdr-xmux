@@ -5,10 +5,13 @@ import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/pro
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import test from "node:test";
+import * as foldState from "../mods/xmux-sidebar/state/folds.js";
+import * as gestures from "../mods/xmux-sidebar/interactions/drag.js";
 import * as hostingCli from "../lib/xmux/hosting-cli.js";
 import * as imageFormat from "../lib/xmux/image-format.js";
 
 async function moduleAt(path, names, deps = {}, clock = Date) {
+  if (path.endsWith("/views/agents.js")) deps = { ...gestures, ...foldState, ...deps };
   if (path.endsWith("/git-status.js")) deps = { recordResult() {}, ...deps };
   const source = (await readFile(new URL(path, import.meta.url), "utf8"))
     .replace(/^(?:import|export \{)[\s\S]*?;\n/gm, "").replace(/^export (?:default )?/gm, "");
@@ -340,18 +343,17 @@ test("sidebar mode routes the navigation keys to workspace tabs or native Agent 
   assert.deepEqual(calls, [["cross-tab", -1], ["agent.prev"], ["agent.next"]]);
 });
 
-test("sidebar aliases are stable per machine across sorting, exits and reconnects", async () => {
-  const { assignAgentAliases } = await moduleAt("../mods/xmux-sidebar/views/agents.js", ["assignAgentAliases"]);
-  const list = (...addresses) => addresses.map((address) => ({ address }));
-  const original = assignAgentAliases({}, list("m5/t26", "t40", "mi-ber/t26", "m5/t21"));
-  assert.deepEqual(original, {
-    "m5/1": "m5/t26", "1": "t40", "mi-ber/1": "mi-ber/t26", "m5/2": "m5/t21",
-  });
-  assert.equal(assignAgentAliases(original, list("m5/t21", "m5/t26", "t40")), original);
-
-  const updated = assignAgentAliases(original, list("m5/t30", "m5/t21", "t42"));
-  assert.deepEqual(updated, { ...original, "m5/3": "m5/t30", "2": "t42" });
-  assert.equal(assignAgentAliases(updated, list("mi-ber/t26", "m5/t30")), updated);
+test("sidebar numbering restarts per space and follows a reorder without alias storage", async () => {
+  const { agentNumbers } = await moduleAt("../mods/xmux-sidebar/views/agents.js", ["agentNumbers"]);
+  const list = [
+    { address: "t3", space: "a", tab_index: 1 },
+    { address: "t4", space: "a", tab_index: 2 },
+    { address: "remote/t5", space: "remote/b", tab_index: 1 },
+  ];
+  assert.deepEqual([...agentNumbers(list, []).values()], ["1", "2", "1"]);
+  list[0].tab_index = 2;
+  list[1].tab_index = 1;
+  assert.deepEqual([...agentNumbers(list, []).values()], ["2", "1", "1"]);
 });
 
 test("sidebar numbers follow tab positions, distinguish split terminals and omit missing indexes", async () => {
@@ -498,7 +500,6 @@ test("sidebar drops send a kept terminal back only to its original parent", asyn
   });
   const sidebar = new Agents();
   const drop = terminal => {
-    sidebar.tabRows = new Map();
     sidebar.tabDrag = {
       id: "c", space: "space", terminal: "child", active: true,
       target: { id: "p", terminal, park: true },
@@ -1695,4 +1696,113 @@ test("the tab bar and Space row open the menu by default and a terminal on Shift
   newTabClick(space, { modifiers: { shift: true } });
   newTabClick(space);
   assert.deepEqual(calls, [["xmux-new-menu", "target"], ["terminal", "target"], ["xmux-new-menu", "target"]]);
+});
+
+async function sidebarDragFixture() {
+  const space = { id: "s", tabs: ["A", "B", "C"].map(id => ({ id })) };
+  const calls = [];
+  const { Agents } = await moduleAt("../mods/xmux-sidebar/views/agents.js", ["Agents"], {
+    spaces: () => [space], terminals: () => [], run: (...args) => calls.push(args),
+    ScrollRows: class {}, localStorage: { getItem: () => null },
+  });
+  const cx = { notify() {}, stop_propagation() {}, focus_handle() {}, timer: { every() {} } };
+  const view = new Agents();
+  view.init(null, cx);
+  const event = (y, offset) => ({ position: { x: 10, y: y + offset }, bounds: { x: 0, y, width: 100, height: 30 } });
+  return { view, cx, space, event, calls };
+}
+
+test("sidebar crossing a row by two pixels does not activate drag", async () => {
+  const { view, cx, space, event } = await sidebarDragFixture();
+  const [a, b] = space.tabs;
+  view.beginTabDrag(space, a, event(0, 29), cx);
+  view.hoverTabRow?.(space, b, true, cx);
+  view.hoverTab(space, b, event(30, 1), cx);
+  assert.equal(view.tabDrag.active, false);
+});
+
+test("sidebar drop hits the current row after another row vacates its bounds", async () => {
+  const { view, cx, space, event, calls } = await sidebarDragFixture();
+  const [a, b, c] = space.tabs;
+  view.hoverTab(space, b, event(30, 20), cx);
+  view.beginTabDrag(space, a, event(0, 15), cx);
+  view.hoverTab(space, c, event(30, 20), cx);
+  view.finishTabDrag(space, c, event(30, 20), cx);
+  assert.deepEqual(calls, [["tab.move", { id: "A", index: 3 }]]);
+});
+
+test("invalid releases cancel a sidebar reorder without swallowing the next click", async () => {
+  const { view, cx, space, event, calls } = await sidebarDragFixture();
+  const [a, b] = space.tabs;
+  for (const [destination, release] of [[{ id: "other" }, event(30, 20)], [space, event(30, 60)]]) {
+    view.beginTabDrag(space, a, event(0, 15), cx);
+    view.hoverTab(space, b, event(30, 20), cx);
+    view.finishTabDrag(destination, b, release, cx);
+    assert.equal(view.tabDrag, null);
+    assert.deepEqual(calls, []);
+  }
+  view.beginTabDrag(space, a, event(0, 15), cx);
+  view.finishTabDrag(space, a, event(0, 17), cx);
+  assert.equal(view.suppressClick, false);
+  assert.deepEqual(calls, [["space.select", { id: "s" }], ["tab.select", { id: "A" }]]);
+});
+
+test("window release cancels only the unconsumed gesture, even with a fresh press", () => {
+  let drag = {}, release, move, flush;
+  const root = {
+    on_window_mouse_up(_button, callback) { release = callback; return this; },
+    on_window_mouse_move(callback) { move = callback; return this; },
+  };
+  const cx = { timer: { after(_delay, callback) { flush = callback; } } };
+  gestures.watchRelease(root, () => drag, () => { drag = null; });
+  release({}, cx);
+  const next = drag = {};
+  flush();
+  assert.equal(drag, next);
+  release({}, cx);
+  flush();
+  assert.equal(drag, null);
+  drag = {};
+  move({}, cx);
+  assert.equal(drag, null);
+});
+
+test("machine and Space rows distinguish selection from sorting and reject cross-machine moves", async () => {
+  const row = () => ({
+    when() { return this; }, tooltip() { return this; }, justify_center() { return this; },
+    on_hover() { return this; }, on_mouse_move() { return this; },
+    on_mouse_down(_, fn) { this.down = fn; return this; },
+    on_mouse_up(_, fn) { this.up = fn; return this; },
+  });
+  const localStorage = { getItem: () => null, setItem() {} };
+  const calls = [];
+  const spaces = [{ id: "a" }, { id: "b" }, { id: "m/c", machine: "m" }];
+  const { Spaces } = await moduleAt("../mods/xmux-sidebar/views/spaces.js", ["Spaces"], {
+    ...gestures, SectionHeader: row, Icon() {}, localStorage, spaces: () => spaces,
+    run: (...args) => calls.push(args),
+  });
+  const sidebar = new Spaces();
+  sidebar.machines = [];
+  sidebar.machineOrder = ["m", "n"];
+  sidebar.folded = new foldState.Folds(localStorage, "machines");
+  const cx = { notify() {}, stop_propagation() {} };
+  function release(from, to, distance) {
+    const event = y => ({ position: { x: 10, y }, bounds: { x: 0, y: 0, width: 100, height: 40 } });
+    from.down(event(10), cx);
+    to.up(event(10 + distance), cx);
+    assert.equal(sidebar.drag, null);
+  }
+  const [local, m, n] = [null, "m", "n"].map(name => sidebar.machineHeader(name, {}, true));
+  release(local, local, 2);
+  assert.ok(sidebar.folded.has(null));
+  release(m, n, 2);
+  assert.deepEqual(sidebar.machineOrder, ["m", "n"]);
+  release(m, n, 8);
+  assert.deepEqual(sidebar.machineOrder, ["n", "m"]);
+  const [a, b, c] = spaces.map((s, i) => sidebar.withDragging(row(), s, i));
+  release(a, b, 2);
+  release(a, c, 12);
+  release(a, a, 2);
+  release(a, b, 8);
+  assert.deepEqual(calls, [["space.select", { id: "a" }], ["space.move", { id: "a", index: 2 }]]);
 });

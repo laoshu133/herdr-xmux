@@ -23,6 +23,8 @@ import { panelShown } from "../shared/query-cache.js";
 import { loadSettings, duration } from "../shared/settings.js";
 import { findNode } from "./find-node.js";
 import { TEXT, Icon, IconButton, Badge, Rail, SPACE_ROW, SectionHeader, SectionChevron, SpaceRow, SpaceRowContents } from "./ui.js";
+import { Folds, readState } from "../state/folds.js";
+import { press, advance, insideRow, watchRelease } from "../interactions/drag.js";
 import { ScrollRows } from "../shared/scroll-rows.js";
 import { NEW_TAB_HINT, newTabClick } from "../shared/new-terminal.js";
 
@@ -73,25 +75,12 @@ export class Spaces {
     // worktree appears under its repo instead of jumping there.
     this.shown = new Set(spaces().map((s) => s.id));
     this.born = {};
-    this.pressed = null;
-    this.over = null;
-    this.pressedPosition = null;
-    this.dragMoved = false;
+    this.drag = null;
     this.hoverMachine = undefined;
-    this.machineDrag = null;
-    try {
-      this.machineOrder = JSON.parse(localStorage.getItem("machines.order") ?? "[]");
-    } catch {
-      this.machineOrder = [];
-    }
+    this.machineOrder = readState(localStorage, "machines.order", []).filter(name => typeof name === "string");
     this.hoverSpace = null;
     this.machines = [];
-    this.folded = new Set();
-    try {
-      this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]"));
-    } catch {
-      /* Ignore invalid saved UI state. */
-    }
+    this.folded = new Folds(localStorage, "machines");
     this.refreshMachines(cx);
     cx.timer.every(15000, (cx) => this.refreshMachines(cx));
     // `git status` walks the whole tree, on another machine a process there:
@@ -225,8 +214,13 @@ export class Spaces {
     cx.spawn(async (cx) => {
       try {
         const r = await hc(["machine", "ls", "--json"]);
-        if (r.code === 0)
-          this.machines = (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary);
+        if (r.code === 0) {
+          const list = JSON.parse(r.stdout).machines;
+          if (Array.isArray(list)) {
+            this.machines = list.filter(m => !m.temporary);
+            this.inventoryReady = true;
+          }
+        }
       } catch {
         // Keep the last machine list if core is temporarily unavailable.
       }
@@ -376,14 +370,14 @@ export class Spaces {
         ...this.machines.map((m) => m.name),
       ]),
     ];
+    // Keep dormant entries through loading and reconnects.
     const available = new Set(remote);
-    const stored = this.machineOrder.filter((name) => available.has(name));
-    const missing = remote.filter((name) => !stored.includes(name)).sort();
-    const orderedRemote = [...stored, ...missing];
-    if (JSON.stringify(this.machineOrder) !== JSON.stringify(orderedRemote)) {
-      this.machineOrder = orderedRemote;
-      localStorage.setItem("machines.order", JSON.stringify(orderedRemote));
+    const missing = remote.filter(name => !this.machineOrder.includes(name)).sort();
+    if (missing.length) {
+      this.machineOrder.push(...missing);
+      localStorage.setItem("machines.order", JSON.stringify(this.machineOrder));
     }
+    const orderedRemote = this.machineOrder.filter(name => available.has(name));
     if (!remote.length) {
       return this.machineLoading(null, sp, layouts) && !rows.length
         ? [placeholder(null)]
@@ -444,8 +438,9 @@ export class Spaces {
   machineHeader(m, t, collapsed) {
     const machine = this.machines.find((k) => k.name === m);
     const connected = !m || machine?.state === "connected";
-    const dragging = this.machineDrag?.name === m;
-    const dropTarget = this.machineDrag?.over === m && !dragging;
+    const moving = this.drag?.kind === "machine" && this.drag.active;
+    const dragging = moving && this.drag.id === m;
+    const dropTarget = moving && this.drag.over === m && !dragging && m !== null && this.drag.id !== null;
     const head = SectionHeader(`machine-${m ?? "local"}`, t, Icon(m ? "server" : "monitor", 13), collapsed)
       .when(dragging, (el) => el.opacity(0.45))
       .when(dropTarget, (el) => el.border_t(2).border_color(t.accent))
@@ -453,32 +448,28 @@ export class Spaces {
         this.hoverMachine = hovered ? m ?? null : undefined;
         cx.notify();
       })
-      .on_mouse_down("left", (_e, cx) => {
-        this.machineDrag = { name: m, over: m };
+      .on_mouse_down("left", (event, cx) => {
+        this.drag = press(event, { kind: "machine", id: m });
         cx.stop_propagation();
-        cx.notify();
       })
-      .on_mouse_move((_e, cx) => {
-        if (!this.machineDrag || this.machineDrag.over === m) return;
-        this.machineDrag.over = m;
-        cx.notify();
-      })
-      .on_mouse_up("left", (_e, cx) => {
-        const drag = this.machineDrag;
-        this.machineDrag = null;
+      .on_mouse_move((event, cx) => this.hoverDrag("machine", m, event, cx))
+      .on_mouse_up("left", (event, cx) => {
+        const drag = this.drag;
+        if (drag?.kind !== "machine") return;
+        this.cancelDrag(cx);
         cx.stop_propagation();
-        if (drag?.name && drag.name !== m) {
+        if (!insideRow(event)) return;
+        if (advance(drag, event) && drag.id && drag.id !== m) {
           const order = [...this.machineOrder];
-          const from = order.indexOf(drag.name);
+          const from = order.indexOf(drag.id);
           const to = order.indexOf(m);
           if (from !== -1 && to !== -1) {
             order.splice(to, 0, order.splice(from, 1)[0]);
             this.machineOrder = order;
             localStorage.setItem("machines.order", JSON.stringify(order));
           }
-        } else if (drag?.name === m) {
-          if (!this.folded.delete(m)) this.folded.add(m);
-          localStorage.setItem("machines.folded", JSON.stringify([...this.folded]));
+        } else if (!drag.active && drag.id === m) {
+          this.folded.toggle(m);
         }
         cx.notify();
       });
@@ -572,8 +563,7 @@ export class Spaces {
       .on_mouse_down("left", (event, cx) => {
         if (!this.isPRLinkClick(event)) return;
         cx.stop_propagation();
-        this.pressed = null;
-        this.over = null;
+        this.drag = null;
       })
       .on_mouse_up("left", (event, cx) => {
         if (this.isPRLinkClick(event)) cx.stop_propagation();
@@ -632,20 +622,20 @@ export class Spaces {
   }
   // ── Expanded/compact rows and sidebar rendering ──────────────────────────
 
-  row({ w, i, g, tree }, t, colors, ps) {
+  row({ w, i, g, tree, fold }, t, colors, ps) {
     // One row is lit: under the lists view, the focused agent beneath takes it.
     const lit = w.active && !this.quiet?.(w);
     const row = SpaceRow(`space-${w.id}`, rowHeight({ tree }))
       .when(lit, (el) => el.bg(t.selected))
       .when(!lit, (el) => el.hover((s) => s.bg(t.hover)))
-      .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
+      .when(this.drag?.active && this.drag.kind === "space" && this.drag.id === w.id, (el) => el.opacity(0.5))
       .on_hover((hovered, cx) => {
         this.hoverSpace = hovered ? w.id : null;
         cx.notify();
       })
       .on_mouse_down("right", () => this.menu(w))
-      .child(this.rowTitle(w, g, tree, t, colors, this.checkoutStatus(w, ps)));
-    if (this.pressed !== null && this.over === w.id && this.pressed !== w.id)
+      .child(this.rowTitle(w, g, tree, t, colors, this.checkoutStatus(w, ps), fold));
+    if (this.drag?.kind === "space" && this.drag.over === w.id && this.drag.id !== w.id)
       row.child(this.dropLine(i, t));
     const dragged = this.withDragging(row, w, i);
     // Nested under the lists view, a worktree hangs from its main space's line.
@@ -661,57 +651,75 @@ export class Spaces {
       .right(0)
       .h(2)
       .bg(t.accent)
-      .when(this.pressedPosition < i, (line) => line.bottom(0))
-      .when(this.pressedPosition > i, (line) => line.top(0));
+      .when(this.drag.index < i, (line) => line.bottom(0))
+      .when(this.drag.index > i, (line) => line.top(0));
   }
 
-  // Press to select or start a drag; spaces only move within their machine.
-  withDragging(row, w, i) {
+  cancelDrag(cx) {
+    if (!this.drag) return;
+    this.drag = null;
+    cx.notify();
+  }
+
+  hoverDrag(kind, id, event, cx, machine) {
+    const drag = this.drag;
+    if (drag?.kind !== kind || !advance(drag, event)) return;
+    const over = insideRow(event) && drag.machine === machine ? id : undefined;
+    if (drag.over === over) return;
+    drag.over = over;
+    cx.notify();
+  }
+
+  withDragging(row, w, index) {
     return row
-      .on_mouse_down("left", () => {
-        this.pressed = w.id;
-        this.over = w.id;
-        this.pressedPosition = i;
-        this.dragMoved = false;
+      .on_mouse_down("left", event => {
+        this.drag = press(event, { kind: "space", id: w.id, index, machine: w.machine ?? null });
       })
-      .on_mouse_move((_e, cx) => {
-        if (this.pressed === null) return;
-        const source = spaces().find((space) => space.id === this.pressed);
-        const over = source && (source.machine ?? null) === (w.machine ?? null) ? w.id : null;
-        if (w.id !== this.pressed) this.dragMoved = true;
-        if (this.pressed !== null && this.over !== over) {
-          this.over = over;
-          cx.notify();
+      .on_mouse_move((event, cx) => this.hoverDrag("space", w.id, event, cx, w.machine ?? null))
+      .on_mouse_up("left", (event, cx) => {
+        const drag = this.drag;
+        if (drag?.kind !== "space") return;
+        this.cancelDrag(cx);
+        if (!insideRow(event)) return;
+        if (!advance(drag, event)) {
+          if (drag.id === w.id) run("space.select", { id: w.id });
+          return;
         }
-      })
-      .on_mouse_up("left", (_e, cx) => {
-        const from = this.pressed;
-        const over = this.over;
-        const moved = this.dragMoved;
-        this.pressed = null;
-        this.over = null;
-        this.pressedPosition = null;
-        this.dragMoved = false;
-        const source = from === null ? null : spaces().find((space) => space.id === from);
-        const sameMachine = source && (source.machine ?? null) === (w.machine ?? null);
-        if (from !== null && over === w.id && from !== w.id && sameMachine) {
-          // `space.move` uses a one-based position in the source machine's
-          // space order. Using the live target id avoids stale render indexes.
-          const targetIndex = spaces().findIndex((space) => space.id === w.id);
-          if (targetIndex !== -1) run("space.move", { id: from, index: targetIndex + 1 });
-        } else if (from === w.id && !moved) run("space.select", { id: w.id });
-        cx.notify();
+        if (drag.id === w.id) return;
+        const live = spaces();
+        const source = live.find(space => space.id === drag.id);
+        const target = live.findIndex(space => space.id === w.id);
+        if (source && target >= 0 && (source.machine ?? null) === (live[target].machine ?? null))
+          run("space.move", { id: drag.id, index: target + 1 });
       });
   }
 
-  rowTitle(w, g, tree, t, colors, status) {
+  rowTitle(w, g, tree, t, colors, status, fold) {
     const add = this.hoverSpace === w.id;
+    const icon = tree ? Icon("branch", 13).text_color(t.dim) : this.avatar(w, t, colors);
+    const trigger = fold
+      ? h_flex().id(`space-fold-${w.id}`).flex_none().items_center().cursor_pointer()
+          .tooltip(`${fold.closed ? "Expand" : "Collapse"} space\nAlt/Option-click for all spaces`)
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
+          .on_click((event, cx) => {
+            cx.stop_propagation();
+            fold.toggle(event.modifiers?.alt);
+            cx.notify();
+          })
+          .child(icon)
+      : icon;
     return SpaceRowContents()
-      .when(Boolean(tree), (el) => el.when(!this.under, (e) => e.pl(22)).child(Icon("branch", 13).text_color(t.dim)))
-      .when(!tree, (el) => el.child(this.avatar(w, t, colors)))
+      .when(Boolean(tree && !this.under), el => el.pl(22))
+      .child(trigger)
       .child(
         div().min_w(0).flex_1().truncate().tooltip(w.name).text_color(t.foreground).child(w.name),
       )
+      .when(fold?.closed, el => el.child(
+        Badge(fold.alert ? `! ${fold.count}` : fold.count, t)
+          .when(fold.alert, badge => badge.text_color(t.blocked).border_color(t.blocked)
+            .tooltip("Agent needs attention")),
+      ))
       .child(this.gitTail(g, w.active, t, w, status))
       .when(Boolean(status?.error), (el) => el.child(this.prError(status, t)))
       .when(add, (el) =>
@@ -728,7 +736,7 @@ export class Spaces {
             .cursor_pointer()
             .tooltip(NEW_TAB_HINT)
             .on_mouse_down("left", (_e, cx) => {
-              this.pressed = null;
+              this.drag = null;
               cx.stop_propagation();
             })
             .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
@@ -772,12 +780,12 @@ export class Spaces {
       .tooltip(label)
       .when(w.active, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
-      .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
+      .when(this.drag?.active && this.drag.kind === "space" && this.drag.id === w.id, (el) => el.opacity(0.5))
       .child(this.avatar(w, t, colors).size(20))
       .when(Boolean(w.status && w.status !== "idle"), (el) => el.child(
         div().absolute().right(5).bottom(5).size(6).rounded_full().bg(tone(t, w.status)),
       ))
-      .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) =>
+      .when(this.drag?.kind === "space" && this.drag.over === w.id && this.drag.id !== w.id, (el) =>
         el.child(this.dropLine(i, t)),
       );
     return this.withDragging(row, w, i);
@@ -851,14 +859,8 @@ export class Spaces {
 
   body(t, collapsed, sp = spaces(), ps = panes()) {
     const rows = [...(this.above?.() ?? []), ...this.grouped(t, collapsed, sp, ps)];
-    const list = this.scrollRows.render("spaces-list", rows, { x: collapsed ? 4 : 8, bottom: 14 })
-      .on_mouse_up("left", (_e, cx) => {
-        this.pressed = null;
-        this.over = null;
-        this.pressedPosition = null;
-        this.dragMoved = false;
-        cx.notify();
-      });
+    const list = this.scrollRows.render("spaces-list", rows, { x: collapsed ? 4 : 8, bottom: 14 });
+    watchRelease(list, () => this.drag, cx => this.cancelDrag(cx));
     return list;
   }
 }

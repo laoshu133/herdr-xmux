@@ -45,6 +45,19 @@ preserves custom bindings.
 
 Click `+` on a sidebar Space row or the tab bar to open the quick creation menu.
 Shift-click the same button to open a terminal directly in that Space.
+In the combined Spaces list, click a Space icon to fold its tabs and Agents.
+Alt-click (Option-click on macOS) folds or expands all listed Spaces together.
+Folded Spaces show a count of hidden top-level rows and an `!` if an Agent
+needs attention. Switching to a different tab reveals its Space. Worktrees
+keep their own fold state.
+
+Machine, Space, Agent group and child terminal folds survive a restart.
+XMux checks for stale sidebar preferences once at startup after machine
+layouts have loaded, preserving offline machines. Sidebar drags start after
+8px of movement. Agent numbers follow each Space's current tab order, with
+a pane suffix for splits (e.g. `1.2`). XMux no longer updates the legacy
+`xmux-sidebar.agent-aliases` map. Scripts should use terminal addresses.
+
 The sidebar collapses to a 48px rail. On macOS the tabs clear the window
 buttons when the sidebar is collapsed or hidden.
 

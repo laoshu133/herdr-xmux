@@ -22,6 +22,8 @@ import { automaticTabTitle, floatingTerminalTitle, tabLead } from "../shared/tab
 import { focusedChildPreview, openChildPreview } from "../shared/child-preview.js";
 import { keepChildTerminal, keepDestination, placeKeptTabs } from "./child-preview.js";
 
+import { Folds, readState } from "../state/folds.js";
+import { press, advance, insideRow, tabTarget, watchRelease } from "../interactions/drag.js";
 import { narrow, toggleSidebar } from "./chrome.js";
 
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
@@ -64,38 +66,11 @@ const SORTS = [
   { id: "prefix", label: "Grouped by prefix", icon: "tag" },
 ];
 const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[0];
-const AGENT_ALIASES = "xmux-sidebar.agent-aliases";
 const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
 const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
 const SECTION_ICON = { done: "check", working: "spinner", idle: "clock" };
 
 const machinePrefix = (address) => address.slice(0, address.lastIndexOf("/") + 1);
-
-function agentAliasesByAddress(aliases) {
-  return new Map(Object.entries(aliases).map(([alias, address]) => [address, alias]));
-}
-
-// Keep old assignments so an alias from an earlier task cannot reach a new terminal.
-export function assignAgentAliases(aliases, list) {
-  const byAddress = agentAliasesByAddress(aliases);
-  if (list.every((a) => byAddress.has(a.address))) return aliases;
-  const assigned = { ...aliases };
-  const counts = new Map();
-  for (const address of byAddress.keys()) {
-    const prefix = machinePrefix(address);
-    counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
-  }
-  for (const { address } of list) {
-    if (byAddress.has(address)) continue;
-    const prefix = machinePrefix(address);
-    const number = (counts.get(prefix) ?? 0) + 1;
-    const alias = `${prefix}${number}`;
-    counts.set(prefix, number);
-    byAddress.set(address, alias);
-    assigned[alias] = address;
-  }
-  return assigned;
-}
 
 export function agentNumbers(list, allPanes) {
   const terminalPanes = new Map();
@@ -142,11 +117,6 @@ function tabMoveIndex(tabs, sourceID, targetID, after) {
   const destination = boundary - (from < boundary ? 1 : 0);
   return destination === from ? null : destination + 1;
 }
-
-// Sidebar rows are compact and the pointer often crosses the next row quickly;
-// distance alone is enough to distinguish a drag from a click here.
-const TAB_DRAG_DELAY_MS = 0;
-const TAB_DRAG_DISTANCE = 8;
 
 // PR-12, INS-4 and PLAT-work, also after a folder such as feature/INS-4: capitals
 // need nothing more, while lower case needs a number so herdr-mods is no prefix.
@@ -215,12 +185,12 @@ export class Agents {
     this.scrollRows = new ScrollRows();
     this.sortOpen = false;
     this.sortFocus = cx.focus_handle();
-    this.folded = new Set();
+    this.groupsFolded = new Folds(localStorage, "groups");
+    this.agentsFolded = new Folds(localStorage, "agents");
     this.tabDrag = null;
-    this.tabRows = new Map();
     // Each agent's last state and when it changed (ms), kept across restarts.
-    this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}");
-    this.pins = JSON.parse(localStorage.getItem("pins") ?? "[]");
+    this.changed = readState(localStorage, "changed", {});
+    this.pins = readState(localStorage, "pins", []).filter(id => typeof id === "string");
     cx.timer.every(30000, (cx) => cx.notify());
   }
 
@@ -235,10 +205,6 @@ export class Agents {
       dirty = true;
     }
     if (!dirty) return;
-    // Gone and old: the list alone is empty right after a start.
-    const listed = new Set(list.map((a) => a.address));
-    for (const [k, c] of Object.entries(this.changed))
-      if (!listed.has(k) && now - c.at > 30 * 86400000) delete this.changed[k];
     if (this.saveChanged) return;
     this.saveChanged = true;
     cx.timer.after(0, () => {
@@ -250,16 +216,6 @@ export class Agents {
   setPins(pins) {
     this.pins = pins;
     localStorage.setItem("pins", JSON.stringify(pins));
-  }
-
-  // Drops pins of agents that ended. Only for machines the list has heard from:
-  // right after a start, or while a machine connects, its agents aren't listed yet.
-  prunePins(all) {
-    const machine = (addr) => (addr.includes("/") ? addr.split("/")[0] : "");
-    const heard = new Set(all.map((k) => machine(k.address)));
-    const live = new Set(all.filter((k) => k.state === "live").map((k) => k.address));
-    const kept = this.pins.filter((p) => !heard.has(machine(p)) || live.has(p));
-    if (kept.length !== this.pins.length) this.setPins(kept);
   }
 
   since(a) {
@@ -353,13 +309,13 @@ export class Agents {
       .on_mouse_down("left", (event, cx) => this.beginChildDrag(k.address, event, cx))
       .on_mouse_up("left", (event, cx) => {
         if (!this.tabDrag?.lift) return;
-        this.moveTabDrag(event, cx);
+        advance(this.tabDrag, event);
         if (!this.tabDrag.active) return;
         cx.stop_propagation();
-        this.commitTabDrag(cx);
+        this.cancelTabDrag(cx);
       })
       .on_click(() => {
-        if (Date.now() >= (this.ignoreTabClickUntil ?? 0)) openChildPreview(k.address);
+        if (!this.suppressClick) openChildPreview(k.address);
       })
       .children(
         s.lines.map((line, depth) => {
@@ -447,9 +403,8 @@ export class Agents {
       ? view.list.flatMap((a) => this.agentWithSubs(a, view, t))
       : view.groups.flatMap((group) => this.groupRows(group, view, t));
 
-    const list = this.scrollRows.render("ag-list", rows, { x: view.collapsed ? 4 : 8, bottom: 14 })
-      .on_mouse_move((event, cx) => this.moveTabDrag(event, cx))
-      .on_mouse_up("left", (event, cx) => this.releaseTabDrag(event, cx));
+    const list = this.scrollRows.render("ag-list", rows, { x: view.collapsed ? 4 : 8, bottom: 14 });
+    if (!opts.view) watchRelease(list, () => this.tabDrag, cx => this.cancelTabDrag(cx));
     return v_flex()
       .size_full()
       .min_h(0)
@@ -493,17 +448,7 @@ export class Agents {
       if (!children.has(parent)) children.set(parent, []);
       children.get(parent).push(terminal);
     }
-    // Keep publishing the stable aliases for scripts that read shared.json.
-    const aliases = agentAliasesByAddress(shared(AGENT_ALIASES) ?? {});
-    if (unordered.some((a) => !aliases.has(a.address))) {
-      cx.timer.after(0, () => {
-        const current = shared(AGENT_ALIASES) ?? {};
-        const next = assignAgentAliases(current, agents());
-        if (next !== current) setShared(AGENT_ALIASES, next);
-      });
-    }
     this.hold(unordered);
-    this.prunePins(all);
     this.track(unordered, now, cx);
 
     const byPriority = sort.id === "priority";
@@ -528,6 +473,7 @@ export class Agents {
       sort,
       count: unordered.length,
       trees,
+      terminals: all,
       unordered,
       focus,
       spaceByID,
@@ -578,9 +524,10 @@ export class Agents {
     return groups;
   }
 
-  toggleFold(id, cx) {
-    if (!this.folded.delete(id)) this.folded.add(id);
-    cx.notify();
+  dynamicGroups(view) {
+    const prefix = grouping("prefix", view.label);
+    const parent = grouping("parent", view.label);
+    return new Set(view.unordered.flatMap(a => [prefix(a).id, parent(a).id]));
   }
 
   // ── Drawing ───────────────────────────────────────────────────────────────
@@ -627,7 +574,7 @@ export class Agents {
   }
 
   groupRows(group, view, t) {
-    const members = this.folded.has(group.id)
+    const members = this.groupsFolded.has(group.id)
       ? []
       : SpaceTreeRows(group.members.map(a => this.agentWithSubs(a, view, t)), t);
     return [{ height: SPACE_ROW.height, render: () => this.groupHeader(group, view, t) }, ...members];
@@ -635,7 +582,7 @@ export class Agents {
 
   // Folded, a group's header also says its most urgent state.
   groupHeader(group, view, t) {
-    const folded = this.folded.has(group.id);
+    const folded = this.groupsFolded.has(group.id);
     const top = group.members.reduce(
       (most, a) => ((RANK[a.status] ?? 0) > (RANK[most] ?? 0) ? a.status : most),
       null,
@@ -653,7 +600,7 @@ export class Agents {
       labelColor: t[group.status],
       folded,
       action: showTop ? this.status(t, { status: top }, true) : null,
-      onClick: (cx) => this.toggleFold(group.id, cx),
+      onClick: (cx) => { this.groupsFolded.toggle(group.id); cx.notify(); },
     });
   }
 
@@ -662,7 +609,7 @@ export class Agents {
     if (view.collapsed) return [{ height: 36, render: () => this.railRow(a, number, view, t) }];
     const subs = view.trees.get(a.address) ?? [];
     const row = { height: SPACE_ROW.height, render: () => this.agentRow(a, number, subs, view, t) };
-    if (this.folded.has(a.address)) return [row];
+    if (this.agentsFolded.has(a.address)) return [row];
     return [row, ...subs.map((sub) => ({
       height: CHILD_ROW.height, render: () => this.subRow(t, sub, view),
     }))];
@@ -795,11 +742,10 @@ export class Agents {
       .on_hover((on, cx) => {
         if (on) this.hovered = a.address;
         else if (hovered) this.hovered = null;
-        if (dragEnabled) this.hoverTabRow(space, tab, on, cx);
         cx.notify();
       })
       .on_click(() => {
-        if (Date.now() < (this.ignoreTabClickUntil ?? 0)) return;
+        if (dragEnabled && this.suppressClick) return;
         run("pane.focus", { pane: a.pane });
       })
       .when(dragEnabled, (el) =>
@@ -857,7 +803,6 @@ export class Agents {
       .on_mouse_down("left", (event, cx) => this.beginTabDrag(w, tab, event, cx, terminal))
       .on_mouse_move((event, cx) => this.hoverTab(w, tab, event, cx, terminal))
       .on_mouse_up("left", (event, cx) => this.finishTabDrag(w, tab, event, cx, terminal))
-      .on_hover((hovered, cx) => this.hoverTabRow(w, tab, hovered, cx))
       .child(pic ?? div().w(16).flex_none())
       .child(
         h_flex()
@@ -889,95 +834,30 @@ export class Agents {
       .when(!target.after, (line) => line.top(0));
   }
 
-  tabDragReady(drag, point) {
-    return (
-      Date.now() - drag.pressedAt >= TAB_DRAG_DELAY_MS &&
-      Math.hypot(point.x - drag.start.x, point.y - drag.start.y) >= TAB_DRAG_DISTANCE
-    );
-  }
-
   beginTabDrag(space, tab, event, cx, terminal = null) {
-    // Keep the press on the tab row while the pointer crosses sibling rows.
-    // This is the same propagation boundary used by Herdr's shipped tab bar.
     cx.stop_propagation();
-    const point = event.position ?? { x: 0, y: 0 };
-    this.tabDrag = {
-      id: tab.id,
-      space: space.id,
-      terminal,
+    this.suppressClick = false;
+    this.tabDrag = press(event, {
+      id: tab.id, space: space.id, terminal,
       parent: terminal ? terminals().find(item => item.address === terminal)?.parent : null,
-      start: point,
-      point,
-      pressedAt: Date.now(),
-      active: false,
-      target: null,
-    };
-    this.rememberTabRow(space, tab, event, terminal);
-    cx.notify();
+    });
   }
 
   beginChildDrag(terminal, event, cx) {
+    this.suppressClick = false;
     const destination = keepDestination(terminal);
     if (!destination) return;
     cx.stop_propagation();
-    this.tabDrag = {
-      terminal, space: destination.space.id, lift: true,
-      start: event.position, point: event.position, pressedAt: Date.now(),
-      active: false, target: null,
-    };
+    this.tabDrag = press(event, { terminal, space: destination.space.id, lift: true });
   }
 
   hoverTab(space, tab, event, cx, terminal) {
-    this.rememberTabRow(space, tab, event, terminal);
-    this.moveTabDrag(event, cx);
-  }
-
-  rememberTabRow(space, tab, event, terminal) {
-    if (!event?.bounds || !space || !tab) return;
-    this.tabRows.set(terminal ?? tab.id, { id: tab.id, space: space.id, terminal, bounds: event.bounds });
-  }
-
-  // GPUI can keep mouse-move delivery on the pressed row while the pointer
-  // crosses the scroll list. The list container still sees the window point;
-  // use the row bounds observed during hover to update the drop target.
-  moveTabDrag(event, cx) {
     const drag = this.tabDrag;
-    if (!drag) return;
-    const point = event.position ?? drag.point;
-    drag.point = point;
-    drag.active ||= this.tabDragReady(drag, point);
-    if (!drag.active) return;
-    let target = null;
-    for (const row of this.tabRows.values()) {
-      if (row.id === drag.id) continue;
-      const { x, y, width, height } = row.bounds;
-      if (point.x < x || point.x > x + width || point.y < y || point.y > y + height) continue;
-      const relativeY = (point.y - y) / height;
-      const park = Boolean(drag.parent && row.terminal === drag.parent && relativeY >= 0.25 && relativeY <= 0.75);
-      if (!park && row.space !== drag.space) continue;
-      target = { id: row.id, terminal: row.terminal, after: relativeY > 0.5, park };
-      break;
-    }
+    if (!advance(drag, event)) return;
+    const target = tabTarget(drag, event, space, tab, terminal);
     if (drag.target?.id !== target?.id || drag.target?.terminal !== target?.terminal ||
         drag.target?.after !== target?.after || drag.target?.park !== target?.park) {
       drag.target = target;
-      cx.notify();
-    }
-  }
-
-  // Hover is a fallback for compact rows: GPUI can keep mouse-move delivery
-  // on the pressed row while the pointer crosses a sibling row.
-  hoverTabRow(space, tab, hovered, cx) {
-    const drag = this.tabDrag;
-    if (!hovered || !drag || drag.lift || drag.target?.park || drag.space !== space.id || drag.id === tab.id) return;
-    drag.active = true;
-    const current = spaces().find((candidate) => candidate.id === space.id);
-    const from = current?.tabs?.findIndex((candidate) => candidate.id === drag.id) ?? -1;
-    const target = current?.tabs?.findIndex((candidate) => candidate.id === tab.id) ?? -1;
-    if (from < 0 || target < 0) return;
-    const next = { id: tab.id, after: from < target };
-    if (!drag.target || drag.target.id !== next.id || drag.target.after !== next.after) {
-      drag.target = next;
       cx.notify();
     }
   }
@@ -986,24 +866,17 @@ export class Agents {
     const drag = this.tabDrag;
     if (!drag) return;
     cx.stop_propagation();
-    this.hoverTab(space, tab, event, cx, terminal);
-    this.commitTabDrag(cx, tab.id, space.id);
+    if (!insideRow(event)) return this.cancelTabDrag(cx);
+    advance(drag, event);
+    drag.target = tabTarget(drag, event, space, tab, terminal);
+    this.commitTabDrag(cx, drag.id === tab.id ? tab.id : null, space.id);
   }
 
-  releaseTabDrag(event, cx) {
-    this.moveTabDrag(event, cx);
-    this.commitTabDrag(cx);
-  }
-
-  // The scroll viewport also receives a release when the pointer leaves the
-  // pressed row. Commit there as a fallback; a row release has already cleared
-  // the state, so this is a no-op in the normal path.
   commitTabDrag(cx, clickedID = null, spaceID = null) {
     const drag = this.tabDrag;
     if (!drag) return;
     this.tabDrag = null;
-    this.tabRows.clear();
-    if (drag.active) this.ignoreTabClickUntil = Date.now() + 300;
+    this.suppressClick = drag.active;
     const current = spaces().find((candidate) => candidate.id === drag.space);
     const target = drag.target;
     if (target?.park) {
@@ -1025,7 +898,7 @@ export class Agents {
     } else if (current && target && (!spaceID || current.id === spaceID)) {
       const index = tabMoveIndex(current.tabs ?? [], drag.id, target.id, target.after);
       if (index !== null) run("tab.move", { id: drag.id, index });
-    } else if (!drag.active && clickedID && current) {
+    } else if (!drag.active && clickedID && current?.tabs.some(tab => tab.id === clickedID)) {
       run("space.select", { id: current.id });
       run("tab.select", { id: clickedID });
     }
@@ -1034,8 +907,8 @@ export class Agents {
 
   cancelTabDrag(cx) {
     if (!this.tabDrag) return;
+    this.suppressClick = this.tabDrag.active;
     this.tabDrag = null;
-    this.tabRows.clear();
     cx.notify();
   }
 
@@ -1081,7 +954,7 @@ export class Agents {
   foldButton(a, subs, t, centerX) {
     const statuses = subs.map((s) => kidStatus(s.t));
     const top = statuses.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
-    const open = !this.folded.has(a.address);
+    const open = !this.agentsFolded.has(a.address);
     const inGutter = centerX < 0;
     const width = 16;
     return div()
@@ -1105,7 +978,8 @@ export class Agents {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => {
         cx.stop_propagation();
-        this.toggleFold(a.address, cx);
+        this.agentsFolded.toggle(a.address);
+        cx.notify();
       })
       .child(Icon(`chevron-${open ? "down" : "right"}`, 11));
   }
