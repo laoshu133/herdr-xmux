@@ -49,6 +49,7 @@ function title(tab, l) {
   return tab.name === prog && telling ? live : tab.name;
 }
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
+const rankOf = (agent) => RANK[agent.status] ?? RANK.idle;
 const CHILD_ROW = { height: 26, icon: 16, firstIndent: 26, indent: 16 };
 const CHILD_ICON_CENTER = (CHILD_ROW.icon - 1) / 2;
 // Core keeps the reported word after Herdr marks the turn as seen.
@@ -220,22 +221,6 @@ export class Agents {
 
   since(a) {
     return this.changed[a.address]?.at ?? 0;
-  }
-
-  // Looking at a done agent makes it idle; it stays with Done until you leave
-  // it rather than drop away under you. Any other change moves it at once.
-  hold(list) {
-    const cur = list.find((a) => a.focused);
-    const same = cur && cur.address === this.held?.address;
-    // Arriving, or any change but done turning idle, sets what it was.
-    if (!same || cur.status !== "idle")
-      this.held = cur ? { address: cur.address, rank: RANK[cur.status] ?? 0 } : null;
-  }
-
-  rank(a) {
-    const sawDone =
-      a.address === this.held?.address && this.held.rank === RANK.done && a.status === "idle";
-    return sawDone ? RANK.done : (RANK[a.status] ?? 0);
   }
 
   // Sort menu for the lists view's tab bar.
@@ -448,13 +433,11 @@ export class Agents {
       if (!children.has(parent)) children.set(parent, []);
       children.get(parent).push(terminal);
     }
-    this.hold(unordered);
     this.track(unordered, now, cx);
 
     const byPriority = sort.id === "priority";
     const trees = new Map(unordered.map((agent) => [agent.address, this.tree(children, agent.address)]));
-    const urgency = byPriority ? this.urgencies(unordered, trees) : new Map();
-    const ordered = byPriority ? this.byUrgency(unordered, urgency) : unordered;
+    const ordered = byPriority ? this.byUrgency(unordered) : unordered;
     const orderedByAddress = new Map(ordered.map((agent) => [agent.address, agent]));
     const pinSet = new Set(this.pins);
     const pinned = this.pins.map((address) => orderedByAddress.get(address)).filter(Boolean);
@@ -490,19 +473,11 @@ export class Agents {
       list,
       label,
       numbers: agentNumbers(unordered, allPanes),
-      groups: this.makeGroups(pinned, rest, groupOf, byPriority, urgency),
+      groups: this.makeGroups(pinned, rest, groupOf, byPriority),
     };
   }
 
-  // An agent's urgency is its own or its most urgent sub-agent's.
-  urgencies(list, trees) {
-    const kids = (a) =>
-      trees.get(a.address).map((s) => RANK[kidStatus(s.t)] ?? 0);
-    return new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...kids(a))]));
-  }
-
-  byUrgency(list, urgency) {
-    const rankOf = (a) => urgency.get(a.address);
+  byUrgency(list) {
     return [...list].sort(
       (x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq,
     );
@@ -510,12 +485,12 @@ export class Agents {
 
   // Groups in list order: spaces (grouped) or priority sections. Agents of a
   // space are next to each other in agents(), so neighbours make a group.
-  makeGroups(pinned, rest, groupOf, byPriority, urgency) {
+  makeGroups(pinned, rest, groupOf, byPriority) {
     const groups = pinned.length
       ? [{ id: "pinned", label: "Pinned", status: null, members: pinned }]
       : [];
     for (const a of rest) {
-      const rank = urgency.get(a.address) || RANK.idle;
+      const rank = rankOf(a);
       const group = groupOf ? groupOf(a) : { id: `sec-${rank}`, label: SECTION[rank] };
       if (groups.at(-1)?.id === group.id) groups.at(-1).members.push(a);
       else
@@ -741,7 +716,9 @@ export class Agents {
       .hover((s) => s.bg(t.hover))
       .on_hover((on, cx) => {
         if (on) this.hovered = a.address;
-        else if (hovered) this.hovered = null;
+        // The next row can receive hover-in before this row receives hover-out.
+        else if (this.hovered === a.address) this.hovered = null;
+        else return;
         cx.notify();
       })
       .on_click(() => {

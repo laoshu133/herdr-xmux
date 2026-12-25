@@ -462,6 +462,72 @@ test("the sidebar number confirms a copied terminal address and closes the card 
   }
 });
 
+test("agent pin follows the pointer regardless of adjacent hover event order", async () => {
+  const hovers = new Map();
+  const pins = [];
+  const h_flex = () => {
+    let id;
+    const row = new Proxy({}, { get: (_, key) => (value, apply) => {
+      if (key === "id") id = value;
+      if (key === "on_hover") hovers.set(id, value);
+      if (key === "when" && value) apply(row);
+      return row;
+    } });
+    return row;
+  };
+  const { Agents } = await moduleAt("../mods/xmux-sidebar/views/agents.js", ["Agents"], {
+    h_flex, SPACE_ROW: {},
+  });
+  const sidebar = new Agents();
+  sidebar.changed = {};
+  sidebar.agentName = sidebar.status = () => null;
+  sidebar.pinButton = a => pins.push(a.address);
+  const cx = { notify() {} };
+  const view = { tabs: new Map(), spaceByID: new Map() };
+  const render = () => {
+    pins.length = 0;
+    for (const address of ["a", "b"]) sidebar.agentRow({ address }, null, [], view, {});
+    return [...pins];
+  };
+  render();
+  hovers.get("ag-a")(true, cx);
+  assert.deepEqual(render(), ["a"]);
+  hovers.get("ag-b")(true, cx);
+  hovers.get("ag-a")(false, cx);
+  assert.deepEqual(render(), ["b"]);
+  hovers.get("ag-b")(false, cx);
+  hovers.get("ag-a")(true, cx);
+  assert.deepEqual(render(), ["a"]);
+  hovers.get("ag-a")(false, cx);
+  assert.deepEqual(render(), []);
+});
+
+test("priority groups and ordering follow only current top-level agent status", async () => {
+  const parent = { address: "parent", status: "idle", focused: true };
+  const working = { address: "working", status: "working" };
+  const child = { address: "child", parent: "parent", state: "live", status: "done" };
+  const { Agents } = await moduleAt("../mods/xmux-sidebar/views/agents.js", ["Agents"], {
+    agents: () => [parent, working], terminals: () => [child],
+    shared: () => undefined, focused: () => null, narrow: () => false,
+    placeKeptTabs() {}, focusedChildPreview: () => null,
+  });
+  const sidebar = new Agents();
+  sidebar.pins = [];
+  sidebar.changed = {};
+  const groups = () => {
+    const view = sidebar.readView({ timer: { after() {} } }, [], []);
+    assert.equal(view.count, 2);
+    assert.equal(view.trees.get("parent")[0].t, child);
+    return view.groups.map(g => [g.label, ...g.members.map(a => a.address)]);
+  };
+  assert.deepEqual(groups(), [["Working", "working"], ["Idle", "parent"]]);
+  child.status = "error";
+  parent.status = "done";
+  assert.deepEqual(groups(), [["Done", "parent"], ["Working", "working"]]);
+  parent.status = "idle";
+  assert.deepEqual(groups(), [["Working", "working"], ["Idle", "parent"]]);
+});
+
 test("the sidebar shows a kept child through its own pane and keeps unplaced descendants reachable", async () => {
   const terminal = (address, parent) => ({ address, parent, state: "live" });
   const parent = terminal("parent");
