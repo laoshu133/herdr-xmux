@@ -139,8 +139,23 @@ The tooltip above the number shows the Core terminal address on the first line
 and the current pane location on the second. The address is `t19m` locally or
 `machine/t19m` remotely.
 The pane location is `space/1` locally or `machine/space/1` remotely.
-Click the number to copy the terminal address for `hc`. Hold Shift while
-clicking to copy only the terminal ID, such as `t19m`.
+Click the number to copy the terminal ID, such as `t19m`. Alt-click
+(Option-click on macOS) to copy the full address for `hc`, including the
+machine name for remote terminals. Right-click an Agent in the sidebar or
+the top tab bar for **Copy ID** and **Copy Address**. Hover over **Copy As**
+to reveal the name, path and other available details. For split tabs, the
+tab bar uses the focused Agent or the first Agent if another pane has focus.
+On macOS, **Open in VSCode** opens the Space folder locally or via VS Code
+Remote - SSH using the machine’s configured SSH target. Relayed machines
+without a direct SSH connection are unsupported.
+
+Right-click a child for **Open as Tab**. **Show as Child** puts the running
+terminal back under its parent. **Reveal in Spaces** expands and scrolls to
+the owning Space. Right-click a Machine, Space or group heading for fold controls.
+
+**Mark as Unread** puts an idle Agent in Done locally until viewed or until
+a new task starts. Viewing keeps it in Done until you switch tabs. **Mark as Read**
+removes it immediately. Child marks do not change the parent’s group.
 
 ```sh
 hc get t19m

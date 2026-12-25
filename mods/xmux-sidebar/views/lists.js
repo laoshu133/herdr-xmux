@@ -5,7 +5,9 @@ import { v_flex, h_flex } from "gpui-base";
 import { checking, machines, panes, spaces, nextCommand, theme, setAgentOrder, setShared } from "herdr";
 import { hasStarted, startupReady, cleanStartup } from "../state/startup.js";
 import { SpaceFolds, needsAttention } from "../state/folds.js";
+import { registerTabMenu } from "../shared/tab-menu.js";
 import { watchRelease } from "../interactions/drag.js";
+import { toggleSidebar } from "./chrome.js";
 import { Spaces } from "./spaces.js";
 import { Agents } from "./agents.js";
 import { TEXT, Badge, IconButton, SpaceTreeRows, SPACE_ROW } from "./ui.js";
@@ -21,6 +23,21 @@ export class Lists {
     this.spaces.prVisible = () => this.tab === "spaces" || !this.spaces.settings.combined;
     this.agents = new Agents();
     this.agents.init(props, cx);
+    this.reveal = space => {
+      this.spaces.folded.set([space.machine ?? null], false);
+      this.folds.set([space.id], false);
+      this.spaces.revealSpace = this.spaces.revealed = space.id;
+      if (this.spaces.collapsed()) toggleSidebar();
+      this.pick("spaces", cx);
+      cx.timer.after(1500, cx => {
+        this.spaces.revealed = null;
+        cx.notify();
+      });
+    };
+    this.unregisterTabMenu = registerTabMenu((space, tab, pane, eventCx) => {
+      const view = this.agentView(cx);
+      return this.agents.showTabMenu(space, tab, pane, view, eventCx);
+    });
     const saved = localStorage.getItem("lists.tab");
     this.tab = TABS.includes(saved) ? saved : "spaces";
     cx.spawn(async (cx) => {
@@ -30,6 +47,16 @@ export class Lists {
         else if (command === "show-agents") this.pick("agents", cx);
       }
     });
+  }
+
+  close() {
+    this.unregisterTabMenu?.();
+  }
+
+  agentView(cx, spaceList, paneList) {
+    const view = this.agents.readView(cx, spaceList, paneList);
+    if (this.tab === "agents" && this.spaces.settings.combined) view.reveal = this.reveal;
+    return view;
   }
 
   pick(tab, cx) {
@@ -55,7 +82,7 @@ export class Lists {
     this.spaces.above = null;
     const spaceList = spaces();
     const paneList = panes();
-    const view = this.agents.readView(cx, spaceList, paneList);
+    const view = this.agentView(cx, spaceList, paneList);
     if (this.awaitingStartup && this.spaces.inventoryReady) {
       const layouts = machines();
       if (hasStarted(globalThis)) this.awaitingStartup = false;
@@ -71,6 +98,8 @@ export class Lists {
     const navigation = {
       tab: this.spaces.settings.combined || collapsed ? this.tab : "spaces",
       order: view.list.map((agent) => agent.address),
+      marks: Object.fromEntries(view.unordered.filter(a => this.agents.marks.entries[a.address])
+        .map(a => [a.address, this.agents.marks.entries[a.address]])),
     };
     const signature = JSON.stringify(navigation);
     if (signature !== this.navigationSignature) {
@@ -140,7 +169,7 @@ export class Lists {
       foldable.push(w.id);
       const closed = this.folds.has(w.id);
       row.fold = {
-        closed, count: items.length,
+        closed, count: items.length, folds: this.folds, ids: foldable,
         alert: closed && needsAttention(items, view.trees),
         toggle: all => this.folds.toggle(w.id, all ? foldable : undefined),
       };

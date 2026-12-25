@@ -17,6 +17,12 @@ node --test tests/*.test.mjs
 for mod in mods/xmux-*; do herdr-app check "$mod/main.js"; done
 ```
 
+Use `openInVsCode` from the mod’s `shared/vscode.js` to open a folder with
+`{ root, on }` or a file with `{ root, path, on }`. Omit `on` for local paths.
+For a remote path, pass the Herdr machine name. The helper resolves the SSH
+target and rejects on failure. Run it from a view that stays alive until it
+finishes, and display errors in the calling view.
+
 For a symlink installation, `touch -h ~/.config/herdr-app/mods/xmux-*` triggers
 mod reload. Use the matching path if `HERDR_APP_HOME` is set.
 

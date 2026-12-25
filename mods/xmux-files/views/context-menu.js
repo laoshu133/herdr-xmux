@@ -2,6 +2,7 @@
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { closeOverlay, props, shared, setShared, theme } from "herdr";
+import { VSCODE_BUNDLE } from "../shared/vscode.js";
 import { foundEditors } from "../actions/outside.js";
 import { chatItems } from "../shared/chat-menu.js";
 import { TEXT } from "./ui.js";
@@ -9,7 +10,7 @@ import { TEXT } from "./ui.js";
 export const contextMenuMethods = {
   menuItems(target) {
     const local = !target.on;
-    const editors = local ? foundEditors().filter((e) => e.bundle !== "com.microsoft.VSCode") : [];
+    const editors = local ? foundEditors().filter((e) => e.bundle !== VSCODE_BUNDLE) : [];
     const file = { path: target.path, root: target.dir ? target.path : target.root, on: target.on, space: target.space };
     const groups = [[
       ...(!target.dir ? [

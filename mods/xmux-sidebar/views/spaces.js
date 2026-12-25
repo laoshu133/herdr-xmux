@@ -7,7 +7,6 @@ import {
   machines,
   panes,
   run,
-  openOverlay,
   hc,
   theme,
   shared,
@@ -23,6 +22,8 @@ import { panelShown } from "../shared/query-cache.js";
 import { loadSettings, duration } from "../shared/settings.js";
 import { findNode } from "./find-node.js";
 import { TEXT, Icon, IconButton, Badge, Rail, SPACE_ROW, SectionHeader, SectionChevron, SpaceRow, SpaceRowContents } from "./ui.js";
+import { openMenu } from "./context-menu.js";
+import { machineActions, spaceActions } from "./row-actions.js";
 import { Folds, readState } from "../state/folds.js";
 import { press, advance, insideRow, watchRelease } from "../interactions/drag.js";
 import { ScrollRows } from "../shared/scroll-rows.js";
@@ -56,6 +57,7 @@ export class Spaces {
   // ── Lifecycle and refresh scheduling ──────────────────────────────────────
 
   init(_props, cx) {
+    this.redraw = () => cx.notify();
     this.scrollRows = new ScrollRows();
     this.prObserver = new PRStatusObserver();
     this.settings = DEFAULT_SETTINGS;
@@ -310,15 +312,8 @@ export class Spaces {
     setShared("xmux-sidebar.space-parents", parents);
   }
 
-  menu(w) {
-    // A popup is as tall as its items; height is only the most.
-    openOverlay({
-      mod: "menu",
-      kind: "popup",
-      width: 200,
-      height: 260,
-      props: { tab: "space", target: { id: w.id } },
-    });
+  menu(w, g, fold, ps, cx) {
+    openMenu(this, w.id, spaceActions(w, g, spaceFolder(w, ps), fold), cx);
   }
 
   // Spaces in order, each worktree space moved under its main checkout's.
@@ -354,8 +349,8 @@ export class Spaces {
     const layouts = new Map(machines().map((machine) => [machine.name, machine.layout]));
     // `under`, set by the lists view, adds rows beneath a space: its agents.
     const describe = (r) => {
-      const row = { height: collapsed ? 36 : rowHeight(r),
-        render: () => collapsed ? this.compact(r, t, colors) : this.row(r, t, colors, ps) };
+      const row = { spaceId: r.w.id, height: collapsed ? 36 : rowHeight(r),
+        render: () => collapsed ? this.compact(r, t, colors, ps) : this.row(r, t, colors, ps) };
       return [row, ...(!collapsed ? this.under?.(r) ?? [] : [])];
     };
     const placeholder = (machine) => ({
@@ -378,12 +373,13 @@ export class Spaces {
       localStorage.setItem("machines.order", JSON.stringify(this.machineOrder));
     }
     const orderedRemote = this.machineOrder.filter(name => available.has(name));
+    this.visibleMachines = [null, ...orderedRemote];
     if (!remote.length) {
       return this.machineLoading(null, sp, layouts) && !rows.length
         ? [placeholder(null)]
         : rows.flatMap(describe);
     }
-    return [null, ...orderedRemote].flatMap((m) => {
+    return this.visibleMachines.flatMap((m) => {
       const head = { height: 26,
         render: () => this.machineHeader(m, t, collapsed) };
       if (this.folded.has(m)) return [head];
@@ -442,6 +438,9 @@ export class Spaces {
     const dragging = moving && this.drag.id === m;
     const dropTarget = moving && this.drag.over === m && !dragging && m !== null && this.drag.id !== null;
     const head = SectionHeader(`machine-${m ?? "local"}`, t, Icon(m ? "server" : "monitor", 13), collapsed)
+      .when(this.menuId === `machine-${m}`, el => el.bg(t.selected))
+      .on_mouse_down("right", (_e, cx) =>
+        openMenu(this, `machine-${m}`, machineActions(this, m, connected), cx))
       .when(dragging, (el) => el.opacity(0.45))
       .when(dropTarget, (el) => el.border_t(2).border_color(t.accent))
       .on_hover((hovered, cx) => {
@@ -633,7 +632,8 @@ export class Spaces {
         this.hoverSpace = hovered ? w.id : null;
         cx.notify();
       })
-      .on_mouse_down("right", () => this.menu(w))
+      .when(this.menuId === w.id || this.revealed === w.id, el => el.bg(t.selected))
+      .on_mouse_down("right", (_e, cx) => this.menu(w, g, fold, ps, cx))
       .child(this.rowTitle(w, g, tree, t, colors, this.checkoutStatus(w, ps), fold));
     if (this.drag?.kind === "space" && this.drag.over === w.id && this.drag.id !== w.id)
       row.child(this.dropLine(i, t));
@@ -765,7 +765,7 @@ export class Spaces {
       .child([...w.name][0]?.toUpperCase() ?? "?");
   }
 
-  compact({ w, i }, t, colors) {
+  compact({ w, i, g }, t, colors, ps) {
     const label = `${w.machine ?? "Local"}/${w.name}`;
     const row = h_flex()
       .id(`space-${w.id}`)
@@ -778,7 +778,8 @@ export class Spaces {
       .cursor_pointer()
       .accessibility_label(label)
       .tooltip(label)
-      .when(w.active, (el) => el.bg(t.selected))
+      .when(w.active || this.menuId === w.id, (el) => el.bg(t.selected))
+      .on_mouse_down("right", (_e, cx) => this.menu(w, g, null, ps, cx))
       .hover((s) => s.bg(t.hover))
       .when(this.drag?.active && this.drag.kind === "space" && this.drag.id === w.id, (el) => el.opacity(0.5))
       .child(this.avatar(w, t, colors).size(20))
@@ -859,7 +860,9 @@ export class Spaces {
 
   body(t, collapsed, sp = spaces(), ps = panes()) {
     const rows = [...(this.above?.() ?? []), ...this.grouped(t, collapsed, sp, ps)];
-    const list = this.scrollRows.render("spaces-list", rows, { x: collapsed ? 4 : 8, bottom: 14 });
+    const reveal = this.revealSpace ? rows.findIndex(row => row.spaceId === this.revealSpace) : -1;
+    if (reveal >= 0) this.revealSpace = null;
+    const list = this.scrollRows.render("spaces-list", rows, { x: collapsed ? 4 : 8, bottom: 14, reveal });
     watchRelease(list, () => this.drag, cx => this.cancelDrag(cx));
     return list;
   }

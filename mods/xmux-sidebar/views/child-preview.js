@@ -129,8 +129,8 @@ export class ChildPreview {
         .child(div().min_w(0).truncate().tooltip(title).child(title))
         .when(Boolean(STATUS[status]), bar => bar.child(div().flex_none().text_color(t[status] ?? t.dim).child(STATUS[status])))
         .when(Boolean(origin), bar => bar.child(div().min_w(0).truncate().text_color(t.dim).tooltip(origin).child(origin))))
-      .when(Boolean(hasPane || keep), bar => bar.child(dialogTitlebarButton(t, "keep", hasPane ? "↗ go to" : "↗ keep",
-        hasPane ? "Go to terminal" : "Keep as a tab", () => this.openTerminal())))
+      .when(Boolean(hasPane || keep), bar => bar.child(dialogTitlebarButton(t, "keep", hasPane ? "↗ go to" : "↗ Open as Tab",
+        hasPane ? "Go to terminal" : "Open as Tab", () => this.openTerminal())))
       .child(dialogTitlebarButton(t, "close", "×", "Close preview (Esc)", () => closeOverlay(this.overlay)));
   }
 }

@@ -1,5 +1,5 @@
 // Adapted from Herdr's shipped agents mod, with grouping by main space and by
-// name prefix. Agents in grouped or priority views; parents take their most urgent sub-agent's place.
+// name prefix. Agents in grouped or priority views use top-level status.
 // A viewed done agent stays in Done until left.
 
 import { div, image, svg } from "gpui-kit";
@@ -22,6 +22,10 @@ import { automaticTabTitle, floatingTerminalTitle, tabLead } from "../shared/tab
 import { focusedChildPreview, openChildPreview } from "../shared/child-preview.js";
 import { keepChildTerminal, keepDestination, placeKeptTabs } from "./child-preview.js";
 
+import { openTabMenu } from "../shared/tab-menu.js";
+import { ReadMarks } from "../state/read-marks.js";
+import { openMenu } from "./context-menu.js";
+import { agentActions, groupActions, childActions } from "./row-actions.js";
 import { Folds, readState } from "../state/folds.js";
 import { press, advance, insideRow, tabTarget, watchRelease } from "../interactions/drag.js";
 import { narrow, toggleSidebar } from "./chrome.js";
@@ -53,6 +57,7 @@ const CHILD_ROW = { height: 26, icon: 16, firstIndent: 26, indent: 16 };
 const CHILD_ICON_CENTER = (CHILD_ROW.icon - 1) / 2;
 // Core keeps the reported word after Herdr marks the turn as seen.
 function kidStatus(terminal) {
+  if (terminal.sidebarStatus) return terminal.sidebarStatus;
   if (terminal.status === "error") return "blocked";
   const seen = terminal.labels?.["herdr.seen"];
   if (terminal.status === "done" && Number.isInteger(terminal.turn) &&
@@ -182,6 +187,9 @@ function gatherGroups(list, groupOf, sortId) {
 
 export class Agents {
   init(_props, cx) {
+    this.redraw = () => cx.notify();
+    this.marks = new ReadMarks(localStorage);
+    this.doneGroup = new Set();
     this.scrollRows = new ScrollRows();
     this.sortOpen = false;
     this.sortFocus = cx.focus_handle();
@@ -216,6 +224,51 @@ export class Agents {
   setPins(pins) {
     this.pins = pins;
     localStorage.setItem("pins", JSON.stringify(pins));
+  }
+
+  togglePin(address) {
+    this.setPins(this.pins.includes(address) ? this.pins.filter(p => p !== address) : [...this.pins, address]);
+    this.hovered = null;
+  }
+
+  mark(targets, unread) {
+    // Recheck once at dispatch. A menu can outlive the turn it was opened on.
+    const current = new Map(terminals().map(t => [t.address, t]));
+    for (const { address, turn } of targets) {
+      const t = current.get(address);
+      if (!t || t.turn !== turn || t.state !== "live" || !["idle", "done"].includes(t.status)) continue;
+      this.marks.entries[address] = { turn, unread };
+      if (!unread) this.doneGroup.delete(address);
+    }
+    this.marks.save();
+  }
+
+  visit(address) {
+    if (!this.marks.entries[address]?.unread) return;
+    this.marks.clear(address);
+    this.redraw();
+  }
+
+  previewChild(address) {
+    this.visit(address);
+    openChildPreview(address);
+  }
+
+  showTabMenu(space, tab, pane, view, cx) {
+    const candidates = view.unordered.filter(a => a.space === space && a.tab === tab);
+    const agent = candidates.find(a => a.pane === pane) ?? candidates[0];
+    if (!agent) return false;
+    this.showAgentMenu(agent, view, cx);
+    this.redraw();
+    return true;
+  }
+
+  showAgentMenu(a, view, cx) {
+    const tab = view.tabs.get(a.tab)?.tab;
+    const lead = tab && view.leadFor(tab);
+    const name = tab ? automaticTabTitle(tab, lead, view.heads[lead?.pane]?.title) : a.title;
+    const location = agentLocation(a, view.numbers.get(a.address));
+    openMenu(this, a.address, agentActions(this, a, view, name, location), cx);
   }
 
   since(a) {
@@ -276,7 +329,7 @@ export class Agents {
     });
   }
 
-  subRow(t, s, view) {
+  subRow(t, s, view, parent) {
     const k = s.t;
     const st = kidStatus(k);
     const name = k.title ? floatingTerminalTitle(k) : k.name || k.template || k.program?.name || k.address;
@@ -290,6 +343,7 @@ export class Agents {
       .gap(0)
       .items_center()
       .cursor_pointer()
+      .on_mouse_down("right", (_e, cx) => openMenu(this, k.address, childActions(this, k, st, name, parent), cx))
       .on_mouse_down("left", (event, cx) => this.beginChildDrag(k.address, event, cx))
       .on_mouse_up("left", (event, cx) => {
         if (!this.tabDrag?.lift) return;
@@ -299,7 +353,7 @@ export class Agents {
         this.cancelTabDrag(cx);
       })
       .on_click(() => {
-        if (!this.suppressClick) openChildPreview(k.address);
+        if (!this.suppressClick) this.previewChild(k.address);
       })
       .children(
         s.lines.map((line, depth) => {
@@ -320,7 +374,7 @@ export class Agents {
           .rounded(8)
           .items_center()
           .text_size(12.5)
-          .when(on, (el) => el.bg(view.preview ? t.selected : t.raised))
+          .when(on || this.menuId === k.address, (el) => el.bg(view.preview ? t.selected : t.raised))
           .hover((s) => s.bg(t.hover))
           .when(Boolean(pic), (el) => el.child(div().mr(8).child(pic)))
           .child(div().flex_1().min_w(0).truncate()
@@ -414,10 +468,17 @@ export class Agents {
     const spaceByID = new Map(allSpaces.map((space) => [space.id, space]));
     const tabs = new Map(allSpaces.flatMap((space) => space.tabs.map((tab) => [tab.id, { tab, space }])));
     const now = Date.now();
-    const unordered = agents();
+    const preview = focusedChildPreview(focus);
+    const byAddress = new Map(all.map(terminal => [terminal.address, terminal]));
+    const raw = agents();
+    const selected = preview ?? raw.find(a => a.focused)?.address;
+    const unordered = raw.map(a => {
+      if (!this.marks?.entries[a.address]) return a;
+      const status = this.marks.status(a.address, a.status, byAddress.get(a.address)?.turn, selected === a.address);
+      return { ...a, status };
+    });
     const placed = new Set(allPanes.map(pane => pane.terminal));
     const agentAddresses = new Set(unordered.map(agent => agent.address));
-    const byAddress = new Map(all.map(terminal => [terminal.address, terminal]));
     const children = new Map();
     for (const terminal of all) {
       if (terminal.state !== "live" || placed.has(terminal.address)) continue;
@@ -430,8 +491,12 @@ export class Agents {
         parent = byAddress.get(parent)?.parent;
       }
       if (!children.has(parent)) children.set(parent, []);
-      children.get(parent).push(terminal);
+      const { address, turn } = terminal;
+      const sidebarStatus = this.marks?.entries[address]
+        ? this.marks.status(address, kidStatus(terminal), turn, selected === address) : null;
+      children.get(parent).push(sidebarStatus ? { ...terminal, sidebarStatus } : terminal);
     }
+    if (this.marks) this.marks.selected = selected;
     this.track(unordered, now, cx);
     this.updateDoneGroup(unordered, focus?.tab);
 
@@ -451,8 +516,8 @@ export class Agents {
     const groupOf = grouping(sort.id, label);
     const rest = groupOf ? gatherGroups(unpinned, groupOf, sort.id) : unpinned;
     const list = [...pinned, ...rest];
-    const preview = focusedChildPreview(focus);
     return {
+      byAddress,
       sort,
       count: unordered.length,
       trees,
@@ -592,7 +657,8 @@ export class Agents {
       folded,
       action: showTop ? this.status(t, { status: top }, true) : null,
       onClick: (cx) => { this.groupsFolded.toggle(group.id); cx.notify(); },
-    });
+    }).when(this.menuId === group.id, el => el.bg(t.selected))
+      .on_mouse_down("right", (_e, cx) => openMenu(this, group.id, groupActions(this, group, view), cx));
   }
 
   agentWithSubs(a, view, t) {
@@ -602,7 +668,7 @@ export class Agents {
     const row = { height: SPACE_ROW.height, render: () => this.agentRow(a, number, subs, view, t) };
     if (this.agentsFolded.has(a.address)) return [row];
     return [row, ...subs.map((sub) => ({
-      height: CHILD_ROW.height, render: () => this.subRow(t, sub, view),
+      height: CHILD_ROW.height, render: () => this.subRow(t, sub, view, a),
     }))];
   }
 
@@ -621,9 +687,10 @@ export class Agents {
       .justify_center()
       .cursor_pointer()
       .accessibility_label(`${title} · ${location} · ${a.address}`)
-      .when(a.focused, (el) => el.bg(t.selected))
+      .when(a.focused || this.menuId === a.address, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
-      .on_click(() => run("agent.focus", { terminal: a.address }))
+      .on_mouse_down("right", (_e, cx) => this.showAgentMenu(a, view, cx))
+      .on_click(() => { this.visit(a.address); run("agent.focus", { terminal: a.address }); })
       .child(icon(a.program, 18, t.foreground) ?? Icon("monitor", 18).text_color(t.muted))
       .when(a.status !== "idle", (el) => el.child(
         div().absolute().right(5).bottom(5).size(6).rounded_full().bg(t[a.status] ?? t.dim),
@@ -660,10 +727,11 @@ export class Agents {
   }
 
   copyTerminalAddress(address, event, cx) {
-    const value = event?.modifiers?.shift ? address.slice(machinePrefix(address).length) : address;
+    const full = event?.modifiers?.alt;
+    const value = full ? address : address.slice(machinePrefix(address).length);
     cx.write_to_clipboard(value);
     this.pendingNumberHint = null;
-    const hint = { address, state: "copied" };
+    const hint = { address, state: "copied", label: full ? "Address copied" : "ID copied" };
     this.numberHint = hint;
     cx.notify();
     cx.timer.after(2000, (cx) => {
@@ -686,7 +754,7 @@ export class Agents {
       .text_color(t.dim)
       .hover((s) => s.text_color(t.foreground))
       .cursor_copy()
-      .accessibility_label(`${location} · Copy terminal address ${a.address}`)
+      .accessibility_label(`${location} · Copy ID · Alt-click to copy address ${a.address}`)
       .on_hover((hovered, cx) => this.hoverNumber(a.address, hovered, cx))
       .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
       .on_click((event, cx) => {
@@ -697,10 +765,10 @@ export class Agents {
     const popup = Popup.new(`ag-location-${a.address}`, trigger).anchor("bottom_left");
     if (this.numberHint?.address !== a.address) return popup;
     if (this.numberHint.state === "copied") {
-      return popup.content(hintBody(t).child(div().text_size(TEXT.small).text_color(t.foreground).child("Copied")));
+      return popup.content(hintBody(t).child(div().text_size(TEXT.small).text_color(t.foreground).child(this.numberHint.label)));
     }
     if (this.numberHint.state === "open") {
-      return popup.content(locationHint(a.address, location, "Click to copy address · Shift-click to copy ID", t));
+      return popup.content(locationHint(a.address, location, "Click to copy ID · Alt-click to copy address", t));
     }
     return popup;
   }
@@ -725,11 +793,12 @@ export class Agents {
       .items_center()
       .gap(SPACE_ROW.gap)
       .relative()
-      .when(view.preview ? view.preview === a.address : a.focused, (el) => el.bg(t.selected))
+      .when(this.menuId === a.address || (view.preview ? view.preview === a.address : a.focused), (el) => el.bg(t.selected))
       .when(this.tabDrag?.active && this.tabDrag.id === tab?.id, (el) => el.opacity(0.45))
       .when(this.tabDrag?.active && dragEnabled, (el) => el.cursor_grab())
       .when(!this.tabDrag?.active, (el) => el.cursor_pointer())
       .hover((s) => s.bg(t.hover))
+      .on_mouse_down("right", (_e, cx) => this.showAgentMenu(a, view, cx))
       .on_hover((on, cx) => {
         if (on) this.hovered = a.address;
         // The next row can receive hover-in before this row receives hover-out.
@@ -739,6 +808,7 @@ export class Agents {
       })
       .on_click(() => {
         if (dragEnabled && this.suppressClick) return;
+        this.visit(a.address);
         run("pane.focus", { pane: a.pane });
       })
       .when(dragEnabled, (el) =>
@@ -793,6 +863,10 @@ export class Agents {
       .when(this.tabDrag?.active, (el) => el.cursor_grab())
       .when(!this.tabDrag?.active, (el) => el.cursor_pointer())
       .hover((s) => s.bg(t.hover))
+      .on_mouse_down("right", (_e, cx) => {
+        this.cancelTabDrag(cx);
+        openTabMenu(w, tab, l, cx);
+      })
       .on_mouse_down("left", (event, cx) => this.beginTabDrag(w, tab, event, cx, terminal))
       .on_mouse_move((event, cx) => this.hoverTab(w, tab, event, cx, terminal))
       .on_mouse_up("left", (event, cx) => this.finishTabDrag(w, tab, event, cx, terminal))
@@ -990,9 +1064,7 @@ export class Agents {
       .tooltip(pinned ? "Unpin" : "Pin to the top")
       .on_click((_e, cx) => {
         cx.stop_propagation();
-        this.setPins(pinned ? this.pins.filter((p) => p !== a.address) : [...this.pins, a.address]);
-        // The row moves away from under the pointer, and no hover-out comes.
-        this.hovered = null;
+        this.togglePin(a.address);
         cx.notify();
       })
       .child(Icon(pinned ? "pin-off" : "pin", 13));

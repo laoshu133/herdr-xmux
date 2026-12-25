@@ -21,6 +21,7 @@ import {
 import { newCode, CodeEditor, CodeRows } from "../shared/code-viewer.js";
 import { fileMenuTarget, showFileMenu } from "../shared/file-menu.js";
 import { viewerEntries } from "../actions/open.js";
+import { VSCODE_BUNDLE } from "../shared/vscode.js";
 import { foundEditors } from "../actions/outside.js";
 import { readWorktreeStatus, resolveGitRoot } from "../shared/git-status.js";
 import { fileIcon, isLight } from "../shared/file-icons.js";
@@ -497,7 +498,7 @@ export const viewerMethods = {
     const t = theme();
     const file = this.file;
     const editors = file?.on
-      ? foundEditors().filter((editor) => editor.bundle === "com.microsoft.VSCode")
+      ? foundEditors().filter((editor) => editor.bundle === VSCODE_BUNDLE)
       : foundEditors();
     const markdown = Boolean(file && isMarkdown(file.path));
     const svg = Boolean(file && isSvg(file.path));
@@ -590,8 +591,7 @@ export const viewerMethods = {
             trigger: MenuButton({ id: "viewer-open-in-trigger", label: "Open in" }),
             choices: editors.map((e) => ({ id: e.bundle, label: e.name })),
             onChoose: (bundle) => {
-              if (bundle === "com.microsoft.VSCode")
-                this.openInVsCode(file).catch((error) => setShared("xmux-files.error", `Could not open ${file.path} in VS Code: ${error.message}`));
+              if (bundle === VSCODE_BUNDLE) this.openInVsCode(file);
               else this.openInEditor(editors.find((e) => e.bundle === bundle), file.path);
             },
           }),

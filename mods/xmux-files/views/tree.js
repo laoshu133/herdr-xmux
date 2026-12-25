@@ -5,6 +5,7 @@ import { panes, shared, spaces, theme } from "herdr";
 import { fileMenuTarget, showFileMenu } from "../shared/file-menu.js";
 import { baseName, holdsChange, TOTAL_ROWS } from "../files/model.js";
 import { viewerEntries } from "../actions/open.js";
+import { VSCODE_BUNDLE } from "../shared/vscode.js";
 import { foundEditors } from "../actions/outside.js";
 import { TEXT, Badge, Chevron, FileIcon, Icon, markColor, IconButton, Message, Panel, PanelHeader, StatusLetter } from "./ui.js";
 
@@ -112,10 +113,9 @@ export const treeMethods = {
   // The whole folder on show, locally or through VS Code Remote-SSH.
   folderMenu(t) {
     const FINDER = "finder";
-    const VSCODE = "com.microsoft.VSCode";
     const remote = Boolean(this.on);
     const editors = remote
-      ? foundEditors().filter((e) => e.bundle === VSCODE)
+      ? foundEditors().filter((e) => e.bundle === VSCODE_BUNDLE)
       : foundEditors();
     return this.chooser({
       id: "files-folder",
@@ -141,7 +141,7 @@ export const treeMethods = {
       ],
       onChoose: (id) => {
         if (id === FINDER) this.openWithDefault(this.root);
-        else if (remote && id === VSCODE) this.openRemoteVsCode(this.root, this.on);
+        else if (id === VSCODE_BUNDLE) this.openInVsCode({ root: this.root, on: this.on });
         else this.openInEditor(editors.find((e) => e.bundle === id), this.root);
       },
     });

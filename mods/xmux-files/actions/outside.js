@@ -1,23 +1,23 @@
 // Local apps open local paths directly. VS Code can also open a path through
 // the SSH connection already configured for a Herdr machine.
-import { appHome, exec, hc, readTextFile, setShared, shared, window } from "herdr";
-import { EDITORS } from "../files/model.js";
+import { appHome, exec, readTextFile, setShared, shared, window } from "herdr";
+import { EDITOR_PATHS, VSCODE_BUNDLE, openInVsCode as launchVsCode } from "../shared/vscode.js";
+
+// Editors found by app ID: a Nix or per-user install isn't in /Applications.
+// More can be added under `settings.editors` in mod.json.
+const EDITORS = [
+  { name: "Zed", bundle: "dev.zed.Zed" },
+  { name: "VS Code", bundle: VSCODE_BUNDLE },
+  { name: "Cursor", bundle: "com.todesktop.230313mzl4w4u92" },
+  { name: "Windsurf", bundle: "com.exafunction.windsurf" },
+  { name: "Sublime Text", bundle: "com.sublimetext.4" },
+  { name: "Nova", bundle: "com.panic.Nova" },
+];
 
 const FOUND = "xmux-files.editors";
 const ERROR = "xmux-files.error";
-const APPS = "xmux-files.editor-paths";
-const VSCODE = "com.microsoft.VSCode";
 
 export const foundEditors = () => shared(FOUND) ?? [];
-
-export function remoteVsCodeUri(target, path) {
-  const encoded = path
-    .split("/")
-    .map((part) => encodeURIComponent(part).replace(/'/g, "%27"))
-    .join("/")
-    .replace(/^\//, "");
-  return `vscode://vscode-remote/ssh-remote+${target}/${encoded}`;
-}
 
 export const outsideMethods = {
   // One lookup per app ID, done once: Spotlight knows apps wherever they're installed.
@@ -36,7 +36,7 @@ export const outsideMethods = {
           paths[editor.bundle] = r.stdout.trim().split("\n")[0];
         }
       }
-      setShared(APPS, paths);
+      setShared(EDITOR_PATHS, paths);
       setShared(FOUND, found);
       cx.notify();
     });
@@ -59,41 +59,13 @@ export const outsideMethods = {
     else setShared(ERROR, null);
   },
 
-  async openRemoteVsCode(path, on) {
+  async openInVsCode(target) {
     try {
-      const target = await this.remoteVsCodeTarget(on);
-      await this.outside(
-        ["-b", VSCODE, remoteVsCodeUri(target, path)],
-        `open ${on} in VS Code`,
-      );
+      await launchVsCode(target);
+      setShared(ERROR, null);
     } catch (error) {
-      setShared(ERROR, `Could not open ${on} in VS Code: ${error.message}`);
+      setShared(ERROR, `Could not open ${target.path || target.root} in VS Code: ${error.message}`);
     }
-  },
-
-  // Reuse the Files panel's space folder as the workspace, then reveal the file in that window.
-  // This is shared by the tree and viewer, locally and over the machine's configured SSH target.
-  async openInVsCode(file) {
-    try {
-      const folder = file.root || file.path.slice(0, -file.path.split("/").pop().length - 1) || "/";
-      const target = file.on ? await this.remoteVsCodeTarget(file.on) : null;
-      const args = target ? ["--remote", `ssh-remote+${target}`] : ["--reuse-window"];
-      const app = shared(APPS)?.[VSCODE] ?? "/Applications/Visual Studio Code.app";
-      const cli = `${app}/Contents/Resources/app/bin/code`;
-      const paths = folder === file.path ? [folder] : [folder, file.path];
-      const result = await exec(cli, [...args, ...paths], {});
-      setShared(ERROR, result.code === 0 ? null : `Could not open ${file.path} in VS Code: ${result.stderr?.trim() || "it failed"}`);
-    } catch (error) {
-      setShared(ERROR, `Could not open ${file.path} in VS Code: ${error.message}`);
-    }
-  },
-
-  async remoteVsCodeTarget(on) {
-    const result = await hc(["machine", "ls", "--json"]);
-    if (result.code !== 0) throw new Error(result.stderr || "Could not read Herdr machines.");
-    const machine = JSON.parse(result.stdout).machines?.find((entry) => entry.name === on);
-    if (!machine || machine.via || !machine.target) throw new Error(`No SSH target is configured for ${on}.`);
-    return machine.target;
   },
 
   openInEditor(editor, path) {

@@ -9,10 +9,11 @@ import { Footer } from "./views/footer.js";
 import { PanelToggle } from "./views/panel-toggle.js";
 import { Chrome } from "./views/chrome.js";
 import { ChildPreview } from "./views/child-preview.js";
+import { ContextMenu } from "./views/context-menu.js";
 
 const PARTS = {
   chrome: Chrome, lists: Lists, agents: Agents, footer: Footer, "panel-toggle": PanelToggle,
-  "child-preview": ChildPreview,
+  "child-preview": ChildPreview, "context-menu": ContextMenu,
 };
 
 export default class XmuxSidebar extends View {

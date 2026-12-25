@@ -40,14 +40,19 @@ export default class WorkspaceStatus extends View {
   orderedAgents() {
     const byAddress = new Map(agents().map((agent) => [agent.address, agent]));
     const children = new Map();
+    const navigation = shared("xmux-sidebar.navigation");
     for (const terminal of terminals()) {
+      const mark = navigation?.marks?.[terminal.address];
+      const agent = byAddress.get(terminal.address);
+      if (agent && mark && mark.turn === terminal.turn && ["done", "idle"].includes(agent.status))
+        byAddress.set(agent.address, { ...agent, status: mark.unread ? "done" : "idle" });
       if (terminal.state !== "live" || !terminal.parent || byAddress.has(terminal.address)) continue;
       const siblings = children.get(terminal.parent) ?? [];
       siblings.push(terminal);
       children.set(terminal.parent, siblings);
     }
 
-    const published = shared("xmux-sidebar.navigation")?.order ?? [];
+    const published = navigation?.order ?? [];
     const order = [...new Set([...published, ...byAddress.keys()])];
     const ordered = [];
     const seen = new Set();

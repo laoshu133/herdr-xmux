@@ -53,14 +53,22 @@ export class ScrollRows {
     this.afterScroll(cx);
   }
 
-  render(id, rows, { x = 0, top = 0, bottom = 0 } = {}) {
+  render(id, rows, { x = 0, top = 0, bottom = 0, reveal = -1 } = {}) {
     const liveHeight = this.handle.viewport_size?.().height;
     const liveOffset = this.handle.offset?.().y;
     if (liveHeight) this.height = liveHeight;
     if (typeof liveOffset === "number") this.offset = this.observedOffset = liveOffset;
 
     const total = rows.reduce((sum, row) => sum + row.height, 0);
-    const offset = Math.min(Math.max(0, this.offset), Math.max(0, total + top + bottom - this.height));
+    // Include an offscreen reveal target in this frame's virtual window.
+    // The leading spacer occupies child zero even when its height is zero.
+    const target = rows[reveal];
+    let requested = this.offset;
+    if (target) {
+      const y = rows.slice(0, reveal).reduce((sum, row) => sum + row.height, top);
+      requested = Math.max(y + target.height - this.height, Math.min(y, this.offset));
+    }
+    const offset = Math.min(Math.max(0, requested), Math.max(0, total + top + bottom - this.height));
     const before = Math.max(0, offset - top - OVERSCAN);
     const after = Math.min(total, offset + this.height - top + OVERSCAN);
     this.total = total;
@@ -77,6 +85,7 @@ export class ScrollRows {
       if (end > before && y < after) {
         first ??= y;
         last = end;
+        if (row === target) this.handle.scroll_to_item(visible.length + 1);
         visible.push(row.render());
       }
       y = end;

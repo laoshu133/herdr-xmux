@@ -1,7 +1,8 @@
 // One horizontally scrolling tab strip, the + after it, then the toolbar and ⋮.
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, focused, run, openOverlay, setShared, theme, window, shared, layout, settings } from "herdr";
+import { spaces, panes, focused, run, setShared, theme, window, shared, layout, settings } from "herdr";
+import { openTabMenu } from "../shared/tab-menu.js";
 import { NEW_TAB_HINT, newTabClick } from "../shared/new-terminal.js";
 import { TEXT, Icon, IconButton, DropLine } from "./ui.js";
 import { automaticTabTitle, tabLead } from "../shared/tab-title.js";
@@ -92,14 +93,8 @@ export const tabBarMethods = {
       .on_mouse_move((event, cx) => this.hoverTab(tab, event, cx))
       .on_mouse_up("left", (event, cx) => this.finishTabDrag(tab, event, cx))
       .on_mouse_down("right", (_e, cx) => {
-        cx.stop_propagation();
         this.cancelDrags(cx);
-        openOverlay({
-          mod: "menu",
-          kind: "popup",
-          width: 200,
-          props: { tab: "tab", target: { id: tab.id, space: space.id } },
-        });
+        openTabMenu(space, tab, lead, cx);
       })
       .when(Boolean(icon), (el) => el.child(icon))
       .child(

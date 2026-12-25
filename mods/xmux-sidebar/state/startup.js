@@ -60,6 +60,9 @@ export function cleanStartup(storage, sidebar, view, layouts, dynamicGroups, now
     return retain("terminal", id, 7);
   };
   agents.agentsFolded.prune(keepTerminal);
+  for (const id of Object.keys(agents.marks?.entries ?? {})) {
+    if (!keepTerminal(id)) agents.marks.clear(id);
+  }
   const pins = agents.pins.filter(keepTerminal);
   if (pins.length !== agents.pins.length) agents.setPins(pins);
 

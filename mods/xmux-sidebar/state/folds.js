@@ -30,10 +30,13 @@ export class Folds {
   }
 
   toggle(id, targets = [id]) {
-    const open = this.ids.has(id);
+    this.set(targets, !this.ids.has(id));
+  }
+
+  set(targets, folded) {
     for (const target of targets) {
-      if (open) this.ids.delete(target);
-      else this.ids.add(target);
+      if (folded) this.ids.add(target);
+      else this.ids.delete(target);
     }
     this.save();
   }

@@ -5,13 +5,14 @@ import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/pro
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import test from "node:test";
+import { ReadMarks } from "../mods/xmux-sidebar/state/read-marks.js";
 import * as foldState from "../mods/xmux-sidebar/state/folds.js";
 import * as gestures from "../mods/xmux-sidebar/interactions/drag.js";
 import * as hostingCli from "../lib/xmux/hosting-cli.js";
 import * as imageFormat from "../lib/xmux/image-format.js";
 
 async function moduleAt(path, names, deps = {}, clock = Date) {
-  if (path.endsWith("/views/agents.js")) deps = { ...gestures, ...foldState, ...deps };
+  if (path.endsWith("/views/agents.js")) deps = { ReadMarks, ...gestures, ...foldState, ...deps };
   if (path.endsWith("/git-status.js")) deps = { recordResult() {}, ...deps };
   const source = (await readFile(new URL(path, import.meta.url), "utf8"))
     .replace(/^(?:import|export \{)[\s\S]*?;\n/gm, "").replace(/^export (?:default )?/gm, "");
@@ -381,7 +382,7 @@ test("sidebar numbers follow tab positions, distinguish split terminals and omit
   assert.equal(agentLocation(unindexed, numbers.get(split.address)), "m4/remote");
 });
 
-test("the sidebar number confirms a copied terminal address and closes the card after two seconds", async () => {
+test("sidebar numbers copy ID by default and address with Alt, with two-second feedback", async () => {
   const text = [];
   const clicks = new Map();
   const hovers = new Map();
@@ -404,7 +405,7 @@ test("the sidebar number confirms a copied terminal address and closes the card 
     TEXT, div: element, v_flex: element, Popup: { new: element },
   });
   const sidebar = new Agents();
-  const copyHint = "Click to copy address · Shift-click to copy ID";
+  const copyHint = "Click to copy ID · Alt-click to copy address";
   for (const [address, terminalID, space_name, number, path] of [
     ["t19m", "t19m", "ccc-mi", "1", "ccc-mi/1"],
     ["m4/t2s", "t2s", "x-music", "2.1", "m4/x-music/2.1"],
@@ -442,8 +443,8 @@ test("the sidebar number confirms a copied terminal address and closes the card 
     assert.equal(redraws, 1);
     assert.deepEqual(render(), [number, address, path, copyHint]);
     clicks.get(id)({ modifiers: { shift: false } }, cx);
-    assert.deepEqual(copied, [address]);
-    assert.deepEqual(render(), [number, "Copied"]);
+    assert.deepEqual(copied, [terminalID]);
+    assert.deepEqual(render(), [number, "ID copied"]);
     advance(2000);
     assert.deepEqual(render(), [number]);
     hovers.get(id)(true, cx);
@@ -456,8 +457,12 @@ test("the sidebar number confirms a copied terminal address and closes the card 
     hovers.get(id)(false, cx);
     assert.equal(redraws, beforeLeave + 1);
     clicks.get(id)({ modifiers: { shift: true } }, cx);
-    assert.deepEqual(copied, [address, terminalID]);
-    assert.deepEqual(render(), [number, "Copied"]);
+    assert.deepEqual(copied, [terminalID, terminalID]);
+    assert.deepEqual(render(), [number, "ID copied"]);
+    advance(2000);
+    clicks.get(id)({ modifiers: { alt: true } }, cx);
+    assert.deepEqual(copied, [terminalID, terminalID, address]);
+    assert.deepEqual(render(), [number, "Address copied"]);
     advance(2000);
   }
 });
@@ -1102,6 +1107,7 @@ test("all file menus carry absolute path, relative path, workspace, machine and 
 test("Files menu replaces Open in new tab with one shared VS Code action", async () => {
   const f = await fileMenuFixture(), calls = [];
   const { contextMenuMethods } = await moduleAt("../mods/xmux-files/views/context-menu.js", ["contextMenuMethods"], {
+    VSCODE_BUNDLE: "com.microsoft.VSCode",
     foundEditors: () => [{ bundle: "com.microsoft.VSCode", name: "VS Code" }, { bundle: "other", name: "Other Editor" }],
     shared: () => false, chatItems: () => [{ label: "Add to chat" }, { label: "Add to other chat" }],
   });
@@ -1152,21 +1158,51 @@ test("Changes and Commits file rows open the menu without picking or staging", a
 
 test("VS Code opening keeps workspace and path separate, including remote SSH; failure is handled", async () => {
   const calls = [], errors = [];
-  const { outsideMethods } = await moduleAt("../mods/xmux-files/actions/outside.js", ["outsideMethods"], {
-    shared: () => ({ "com.microsoft.VSCode": "/Custom Apps/VS Code.app" }),
+  const vscode = await moduleAt("../lib/xmux/vscode.js", ["openInVsCode", "VSCODE_BUNDLE", "EDITOR_PATHS"], {
+    shared: key => key === "xmux-files.editor-paths" && { "com.microsoft.VSCode": "/Custom Apps/VS Code.app" },
     exec: async (...args) => { calls.push(args); return { code: 0 }; },
-    setShared: (...args) => errors.push(args),
+    hc: async () => ({ code: 0, stdout: JSON.stringify({ machines: [{ name: "server", target: "my host" }] }) }),
   });
-  const state = { ...outsideMethods, remoteVsCodeTarget: async () => "my host" };
+  const { outsideMethods: state } = await moduleAt("../mods/xmux-files/actions/outside.js", ["outsideMethods"], {
+    ...vscode, launchVsCode: vscode.openInVsCode, setShared: (...args) => errors.push(args),
+  });
   const file = { root: "/repo with spaces", path: "/repo with spaces/a b.js" };
   await state.openInVsCode(file);
   assert.deepEqual(calls.at(-1), ["/Custom Apps/VS Code.app/Contents/Resources/app/bin/code",
     ["--reuse-window", file.root, file.path], {}]);
   await state.openInVsCode({ ...file, on: "server" });
   assert.deepEqual(calls.at(-1)[1], ["--remote", "ssh-remote+my host", file.root, file.path]);
-  state.remoteVsCodeTarget = async () => { throw new Error("No SSH target"); };
-  await assert.doesNotReject(state.openInVsCode({ ...file, on: "server" }));
+  await assert.doesNotReject(state.openInVsCode({ ...file, on: "missing" }));
   assert.match(errors.at(-1)[1], /No SSH target/);
+  assert.equal(calls.length, 2);
+  await state.openInVsCode({ root: "/demo", on: "server" });
+  assert.deepEqual(calls.at(-1), ["open", ["-b", "com.microsoft.VSCode",
+    "vscode://vscode-remote/ssh-remote+my host/demo"], {}]);
+  assert.deepEqual(errors.at(-1), ["xmux-files.error", null]);
+});
+
+test("shared VS Code launcher infers a workspace and never opens an unrelated local folder", async () => {
+  const calls = [];
+  const { openInVsCode } = await moduleAt("../lib/xmux/vscode.js", ["openInVsCode"], {
+    shared: () => null,
+    exec: async (...args) => { calls.push(args); return { code: 0 }; },
+    hc: async () => ({ code: 1, stderr: "Machine lookup failed" }),
+  });
+  await openInVsCode({ path: "/repo/src/a b.js" });
+  assert.deepEqual(calls[0], ["/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
+    ["--reuse-window", "/repo/src", "/repo/src/a b.js"], {}]);
+  await assert.rejects(openInVsCode({ root: "/repo", on: "offline" }), /Machine lookup failed/);
+  await assert.rejects(openInVsCode({}), /Missing VS Code/);
+  assert.equal(calls.length, 1);
+});
+
+test("shared VS Code launcher reports folder and file launch errors to the caller", async () => {
+  const { openInVsCode } = await moduleAt("../lib/xmux/vscode.js", ["openInVsCode"], {
+    shared: () => null,
+    exec: async () => ({ code: 1, stderr: "VS Code missing" }),
+  });
+  await assert.rejects(openInVsCode({ root: "/repo" }), /VS Code missing/);
+  await assert.rejects(openInVsCode({ path: "/repo/file" }), /VS Code missing/);
 });
 
 test("a preview restored on another client rebases machine, space and tab IDs to its owning space", async () => {
@@ -1493,6 +1529,12 @@ test("windowed scroll rows reach later entries and clamp after the list shrinks"
   drawn.length = 0;
   view.render("rows", rows);
   assert(drawn.includes(0) && !drawn.includes(35));
+  drawn.length = 0;
+  let item;
+  handle.scroll_to_item = index => { item = index; };
+  view.render("rows", rows, { reveal: 93 });
+  assert.equal(drawn[item - 1], 93);
+  assert(!drawn.includes(0));
 });
 
 test("windowed rows sync window mouse events only when scroll offset actually moves", async () => {

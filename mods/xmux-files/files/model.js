@@ -5,17 +5,6 @@ export const PER_FOLDER = 500;
 export const TOTAL_ROWS = 5000;
 export const MAX_CHARS = 400000;
 
-// Editors found by app ID: a Nix or per-user install isn't in /Applications.
-// More can be added under `settings.editors` in mod.json.
-export const EDITORS = [
-  { name: "Zed", bundle: "dev.zed.Zed" },
-  { name: "VS Code", bundle: "com.microsoft.VSCode" },
-  { name: "Cursor", bundle: "com.todesktop.230313mzl4w4u92" },
-  { name: "Windsurf", bundle: "com.exafunction.windsurf" },
-  { name: "Sublime Text", bundle: "com.sublimetext.4" },
-  { name: "Nova", bundle: "com.panic.Nova" },
-];
-
 const LANGUAGES = {
   ts: "js",
   tsx: "js",
