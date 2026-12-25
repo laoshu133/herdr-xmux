@@ -49,7 +49,6 @@ function title(tab, l) {
   return tab.name === prog && telling ? live : tab.name;
 }
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
-const rankOf = (agent) => RANK[agent.status] ?? RANK.idle;
 const CHILD_ROW = { height: 26, icon: 16, firstIndent: 26, indent: 16 };
 const CHILD_ICON_CENTER = (CHILD_ROW.icon - 1) / 2;
 // Core keeps the reported word after Herdr marks the turn as seen.
@@ -434,6 +433,7 @@ export class Agents {
       children.get(parent).push(terminal);
     }
     this.track(unordered, now, cx);
+    this.updateDoneGroup(unordered, focus?.tab);
 
     const byPriority = sort.id === "priority";
     const trees = new Map(unordered.map((agent) => [agent.address, this.tree(children, agent.address)]));
@@ -477,9 +477,25 @@ export class Agents {
     };
   }
 
+  // Selecting a Done row can mark it seen before the next render. Keep its
+  // previous group while its tab is active, without changing the live status.
+  updateDoneGroup(list, activeTab) {
+    const done = new Set();
+    for (const a of list) {
+      const active = activeTab == null ? a.focused : a.tab === activeTab;
+      if (a.status === "done" || (active && a.status === "idle" && this.doneGroup?.has(a.address)))
+        done.add(a.address);
+    }
+    this.doneGroup = done;
+  }
+
+  rankOf(a) {
+    return this.doneGroup.has(a.address) ? RANK.done : (RANK[a.status] ?? RANK.idle);
+  }
+
   byUrgency(list) {
     return [...list].sort(
-      (x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq,
+      (x, y) => this.rankOf(y) - this.rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq,
     );
   }
 
@@ -490,7 +506,7 @@ export class Agents {
       ? [{ id: "pinned", label: "Pinned", status: null, members: pinned }]
       : [];
     for (const a of rest) {
-      const rank = rankOf(a);
+      const rank = this.rankOf(a);
       const group = groupOf ? groupOf(a) : { id: `sec-${rank}`, label: SECTION[rank] };
       if (groups.at(-1)?.id === group.id) groups.at(-1).members.push(a);
       else

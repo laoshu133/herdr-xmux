@@ -502,13 +502,14 @@ test("agent pin follows the pointer regardless of adjacent hover event order", a
   assert.deepEqual(render(), []);
 });
 
-test("priority groups and ordering follow only current top-level agent status", async () => {
-  const parent = { address: "parent", status: "idle", focused: true };
-  const working = { address: "working", status: "working" };
+test("priority groups ignore children and defer seen Done rows until leaving the tab", async () => {
+  const parent = { address: "parent", tab: "a", status: "idle" };
+  const working = { address: "working", tab: "b", status: "working" };
+  const focus = { tab: "b" };
   const child = { address: "child", parent: "parent", state: "live", status: "done" };
   const { Agents } = await moduleAt("../mods/xmux-sidebar/views/agents.js", ["Agents"], {
     agents: () => [parent, working], terminals: () => [child],
-    shared: () => undefined, focused: () => null, narrow: () => false,
+    shared: () => undefined, focused: () => focus, narrow: () => false,
     placeKeptTabs() {}, focusedChildPreview: () => null,
   });
   const sidebar = new Agents();
@@ -524,6 +525,21 @@ test("priority groups and ordering follow only current top-level agent status", 
   child.status = "error";
   parent.status = "done";
   assert.deepEqual(groups(), [["Done", "parent"], ["Working", "working"]]);
+  // The first frame after selecting the Done row can already report Idle.
+  focus.tab = "a";
+  parent.status = "idle";
+  assert.deepEqual(groups(), [["Done", "parent"], ["Working", "working"]]);
+  assert.deepEqual(groups(), [["Done", "parent"], ["Working", "working"]]);
+  focus.tab = "b";
+  assert.deepEqual(groups(), [["Working", "working"], ["Idle", "parent"]]);
+  focus.tab = "a";
+  assert.deepEqual(groups(), [["Working", "working"], ["Idle", "parent"]]);
+  parent.status = "done";
+  assert.deepEqual(groups(), [["Done", "parent"], ["Working", "working"]]);
+  parent.status = "idle";
+  assert.deepEqual(groups(), [["Done", "parent"], ["Working", "working"]]);
+  parent.status = "blocked";
+  assert.deepEqual(groups(), [["Needs you", "parent"], ["Working", "working"]]);
   parent.status = "idle";
   assert.deepEqual(groups(), [["Working", "working"], ["Idle", "parent"]]);
 });
