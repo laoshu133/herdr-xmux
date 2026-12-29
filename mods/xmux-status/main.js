@@ -148,6 +148,7 @@ export default class WorkspaceStatus extends View {
   }
 
   render(cx) {
+    this.reopenTab.observe();
     const t = theme();
     const space = activeWorkspace({ remember: false });
     const label = (icon, text) => h_flex().gap(5).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(12)).child(text);

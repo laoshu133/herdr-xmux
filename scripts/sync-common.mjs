@@ -9,7 +9,7 @@ const targets = {
   "vscode.js": ["xmux-files", "xmux-sidebar"],
   "tab-menu.js": ["xmux-tabs", "xmux-sidebar"],
   "new-terminal.js": ["xmux-tabs", "xmux-sidebar"],
-  "file-preview.js": ["xmux-files", "xmux-changes"],
+  "file-preview.js": ["xmux-files", "xmux-changes", "xmux-status"],
   "image-format.js": ["xmux-files", "xmux-changes"],
   "preview-cache.js": ["xmux-files", "xmux-changes"],
   "panel-preferences.js": ["xmux-tabs", "xmux-changes", "xmux-sidebar"],

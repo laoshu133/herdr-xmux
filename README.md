@@ -100,8 +100,11 @@ Merge these entries into your personal `keys.json`.
 ```
 
 - `Cmd+B` hides or shows the sidebar. `Ctrl+Cmd+T` opens the creation menu.
-- `Shift+Cmd+T` opens a fresh terminal at the last closed tab's position and
-  working directory.
+- Closing the active tab returns to the most recently visited open tab in
+  that Space. Closing a background tab leaves focus alone.
+- `Shift+Cmd+T` restores up to 30 closed tabs, most recent first, at their
+  original positions. File previews reopen the file in its Space. Terminals
+  start a fresh shell in the saved directory, without restarting agents.
 - `` Cmd+` `` toggles the quick terminal and keeps its shell alive when hidden.
   If a child terminal preview is open from the sidebar, the shortcut dismisses
   it first. Clicking outside that preview dismisses it too.
