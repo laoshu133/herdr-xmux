@@ -154,6 +154,10 @@ user-local and standard install directories, including the macOS app's bundled C
 Remote workspaces use VS Code Remote - SSH with the machine’s configured SSH target. Relayed machines
 without a direct SSH connection are unsupported.
 
+In a child preview, click the origin text (e.g. `t294 from mi-ber/t28s`) to copy
+the child's ID. Alt-click (Option-click on macOS) copies the child's full
+address, such as `mi-ber/t294`.
+
 Right-click a child for **Open as Tab**. **Show as Child** puts the running
 terminal back under its parent. **Reveal in Spaces** expands and scrolls to
 the owning Space. Right-click a Machine, Space or group heading for fold controls.

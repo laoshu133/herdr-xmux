@@ -401,8 +401,11 @@ test("sidebar numbers copy ID by default and address with Alt, with two-second f
     return row;
   };
   const { TEXT } = await moduleAt("../mods/xmux-sidebar/views/ui.js", ["TEXT"]);
-  const { Agents } = await moduleAt("../mods/xmux-sidebar/views/agents.js", ["Agents"], {
+  const { terminalCopy } = await moduleAt("../mods/xmux-sidebar/views/terminal-copy.js", ["terminalCopy"], {
     TEXT, div: element, v_flex: element, Popup: { new: element },
+  });
+  const { Agents } = await moduleAt("../mods/xmux-sidebar/views/agents.js", ["Agents"], {
+    TEXT, div: element, terminalCopy,
   });
   const sidebar = new Agents();
   const copyHint = "Click to copy ID · Alt-click to copy address";
@@ -1995,7 +1998,10 @@ test("Worker sidebar and preview follow the live task, keeping the hc name in th
     return row;
   } });
   const titles = await moduleAt("../lib/xmux/tab-title.js", ["childTerminalTitle"]);
-  const deps = { ...titles, div: () => row, h_flex: () => row, SPACE_ROW: { padding: 4 },
+  const { terminalCopy } = await moduleAt("../mods/xmux-sidebar/views/terminal-copy.js", ["terminalCopy"], {
+    TEXT: {}, div: () => row, v_flex: () => row, Popup: { new: () => row },
+  });
+  const deps = { ...titles, terminalCopy, div: () => row, h_flex: () => row, SPACE_ROW: { padding: 4 },
     agents: () => [], panes: () => [], spaces: () => [], theme: () => ({}),
     terminals: () => [terminal, { address: terminal.parent }],
     dialogTitlebar: () => row, dialogTitlebarButton: () => row };
@@ -2023,4 +2029,52 @@ test("Worker sidebar and preview follow the live task, keeping the hc name in th
   assert.equal(titles.childTerminalTitle(terminal), "Codex");
   delete terminal.program;
   assert.equal(titles.childTerminalTitle(terminal), "t2mb");
+});
+
+test("preview origin copies the child ID or full child address, never the parent", async () => {
+  const child = { address: "mi-ber/t294", parent: "mi-ber/t28s" };
+  const actions = {}, copied = [], timers = [], text = [];
+  const element = () => {
+    let id;
+    const row = new Proxy({}, { get: (_, key) => (value, apply) => {
+      if (key === "id") id = value;
+      if (key === "child" && typeof value === "string") text.push(value);
+      if (key === "when" && value) apply(row);
+      if (id === "child-preview-origin" && key === "on_click") actions.click = value;
+      if (id === "child-preview-origin" && key === "on_hover") actions.hover = value;
+      return row;
+    } });
+    return row;
+  };
+  const { terminalCopy } = await moduleAt("../mods/xmux-sidebar/views/terminal-copy.js", ["terminalCopy"], {
+    TEXT: {}, div: element, v_flex: element, Popup: { new: element },
+  });
+  const { ChildPreview } = await moduleAt("../mods/xmux-sidebar/views/child-preview.js", ["ChildPreview"], {
+    terminalCopy, childTerminalTitle: () => "ART首页", div: element, h_flex: element,
+    agents: () => [], panes: () => [], spaces: () => [], theme: () => ({}),
+    terminals: () => [child, { address: child.parent }],
+    dialogTitlebar: element, dialogTitlebarButton: element,
+  });
+  const preview = Object.assign(new ChildPreview(), { focus: {}, terminal: child.address });
+  const cx = { write_to_clipboard: value => copied.push(value), stop_propagation() {}, notify() {},
+    timer: { after: (delay, callback) => timers.push({ delay, callback }) } };
+  const render = () => { text.length = 0; preview.render(); return [...text]; };
+  const advance = delay => {
+    const next = timers.shift();
+    assert.equal(next.delay, delay);
+    next.callback(cx);
+  };
+  const initial = render();
+  assert.ok(initial.includes("t294 from mi-ber/t28s"));
+  actions.hover(true, cx);
+  advance(450);
+  assert.ok(render().includes("mi-ber/t294"));
+  actions.click({ modifiers: {} }, cx);
+  assert.ok(render().includes("ID copied"));
+  actions.click({ modifiers: { alt: true } }, cx);
+  assert.deepEqual(copied, ["t294", "mi-ber/t294"]);
+  advance(2000);
+  assert.ok(render().includes("Address copied"));
+  advance(2000);
+  assert.deepEqual(render(), initial);
 });

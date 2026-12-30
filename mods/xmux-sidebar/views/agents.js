@@ -2,8 +2,9 @@
 // name prefix. Agents in grouped or priority views use top-level status.
 // A viewed done agent stays in Done until left.
 
+import { terminalCopy, locationHint } from "./terminal-copy.js";
 import { div, image, svg } from "gpui-kit";
-import { v_flex, h_flex, HoverCard, Popup } from "gpui-base";
+import { v_flex, h_flex, HoverCard } from "gpui-base";
 import {
   agents,
   terminals,
@@ -98,17 +99,6 @@ export function agentNumbers(list, allPanes) {
 function agentLocation(agent, number) {
   const space = `${machinePrefix(agent.address)}${agent.space_name}`;
   return number ? `${space}/${number}` : space;
-}
-
-function hintBody(t) {
-  return v_flex().px(9).py(6).gap(2).rounded(6).border_1().border_color(t.border).bg(t.popover);
-}
-
-function locationHint(address, location, detail, t) {
-  return hintBody(t)
-    .child(div().text_size(TEXT.small).text_color(t.foreground).child(address))
-    .child(div().text_size(TEXT.small).text_color(t.foreground).child(location))
-    .child(div().text_size(TEXT.caption).text_color(t.muted).child(detail));
 }
 
 // Herdr's tab.move index is one-based and describes the insertion point after
@@ -703,44 +693,6 @@ export class Agents {
       .content(locationHint(a.address, location, title, t));
   }
 
-  hoverNumber(address, hovered, cx) {
-    if (!hovered) {
-      if (this.hoveredNumber === address) this.hoveredNumber = null;
-      if (this.pendingNumberHint?.address === address) this.pendingNumberHint = null;
-      if (this.numberHint?.address === address && this.numberHint.state !== "copied") {
-        this.numberHint = null;
-        cx.notify();
-      }
-      return;
-    }
-    if (this.hoveredNumber === address) return;
-    this.hoveredNumber = address;
-    if (this.numberHint?.address === address && this.numberHint.state === "copied") return;
-    const hint = this.pendingNumberHint = { address, state: "pending" };
-    cx.timer.after(450, (cx) => {
-      if (this.pendingNumberHint !== hint) return;
-      this.pendingNumberHint = null;
-      hint.state = "open";
-      this.numberHint = hint;
-      cx.notify();
-    });
-  }
-
-  copyTerminalAddress(address, event, cx) {
-    const full = event?.modifiers?.alt;
-    const value = full ? address : address.slice(machinePrefix(address).length);
-    cx.write_to_clipboard(value);
-    this.pendingNumberHint = null;
-    const hint = { address, state: "copied", label: full ? "Address copied" : "ID copied" };
-    this.numberHint = hint;
-    cx.notify();
-    cx.timer.after(2000, (cx) => {
-      if (this.numberHint !== hint) return;
-      this.numberHint = null;
-      cx.notify();
-    });
-  }
-
   numberBadge(a, number, t) {
     const location = agentLocation(a, number);
     const trigger = div()
@@ -751,26 +703,8 @@ export class Agents {
       .flex()
       .items_center()
       .text_size(TEXT.badge)
-      .text_color(t.dim)
-      .hover((s) => s.text_color(t.foreground))
-      .cursor_copy()
-      .accessibility_label(`${location} · Copy ID · Alt-click to copy address ${a.address}`)
-      .on_hover((hovered, cx) => this.hoverNumber(a.address, hovered, cx))
-      .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-      .on_click((event, cx) => {
-        cx.stop_propagation();
-        this.copyTerminalAddress(a.address, event, cx);
-      })
       .child(number);
-    const popup = Popup.new(`ag-location-${a.address}`, trigger).anchor("bottom_left");
-    if (this.numberHint?.address !== a.address) return popup;
-    if (this.numberHint.state === "copied") {
-      return popup.content(hintBody(t).child(div().text_size(TEXT.small).text_color(t.foreground).child(this.numberHint.label)));
-    }
-    if (this.numberHint.state === "open") {
-      return popup.content(locationHint(a.address, location, "Click to copy ID · Alt-click to copy address", t));
-    }
-    return popup;
+    return terminalCopy(this, trigger, a.address, location, t);
   }
 
   agentRow(a, number, subs, view, t) {

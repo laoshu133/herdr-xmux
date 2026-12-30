@@ -3,6 +3,7 @@ import { h_flex } from "gpui-base";
 import { agents, closeOverlay, panes, props, run, spaces, terminals, theme } from "herdr";
 import { forgetChildPreview, rememberChildPreview, updateChildPreviewTitleFocus } from "../shared/child-preview.js";
 import { dialogTitlebar, dialogTitlebarButton } from "../shared/dialog-titlebar.js";
+import { terminalCopy } from "./terminal-copy.js";
 import { childTerminalTitle } from "../shared/tab-title.js";
 
 const STATUS = { working: "working", blocked: "needs you", done: "finished", idle: "idle", error: "error" };
@@ -128,7 +129,9 @@ export class ChildPreview {
       .child(h_flex().min_w(0).flex_1().gap(8).items_center()
         .child(div().min_w(0).truncate().tooltip(tooltip).child(title))
         .when(Boolean(STATUS[status]), bar => bar.child(div().flex_none().text_color(t[status] ?? t.dim).child(STATUS[status])))
-        .when(Boolean(origin), bar => bar.child(div().min_w(0).truncate().text_color(t.dim).tooltip(origin).child(origin))))
+        .when(Boolean(origin && terminal), bar => bar.child(terminalCopy(
+          this, div().id("child-preview-origin").min_w(0).truncate().child(origin), terminal, origin, t,
+        ))))
       .when(Boolean(hasPane || keep), bar => bar.child(dialogTitlebarButton(t, "keep", hasPane ? "↗ go to" : "↗ Open as Tab",
         hasPane ? "Go to terminal" : "Open as Tab", () => this.openTerminal())))
       .child(dialogTitlebarButton(t, "close", "×", "Close preview (Esc)", () => closeOverlay(this.overlay)));
