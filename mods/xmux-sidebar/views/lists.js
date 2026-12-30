@@ -4,6 +4,7 @@
 import { v_flex, h_flex } from "gpui-base";
 import { checking, machines, panes, spaces, nextCommand, theme, setAgentOrder, setShared } from "herdr";
 import { hasStarted, startupReady, cleanStartup } from "../state/startup.js";
+import { followFocus } from "../state/focus.js";
 import { SpaceFolds, needsAttention } from "../state/folds.js";
 import { registerTabMenu } from "../shared/tab-menu.js";
 import { watchRelease } from "../interactions/drag.js";
@@ -45,6 +46,10 @@ export class Lists {
         const command = await nextCommand();
         if (command === "show-spaces") this.pick("spaces", cx);
         else if (command === "show-agents") this.pick("agents", cx);
+        else if (command.startsWith("reveal-agent:")) {
+          this.requestedAgent = command.slice("reveal-agent:".length);
+          cx.notify();
+        }
       }
     });
   }
@@ -91,10 +96,8 @@ export class Lists {
         cleanStartup(localStorage, this, view, layouts, this.agents.dynamicGroups(view));
       }
     }
-    if (this.spaces.settings.combined && !view.preview) {
-      const tab = view.focus?.tab;
-      this.folds.follow(tab, view.tabs.get(tab)?.space.id);
-    }
+    view.revealTarget = followFocus(this, view, this.requestedAgent);
+    this.requestedAgent = null;
     const navigation = {
       tab: this.spaces.settings.combined || collapsed ? this.tab : "spaces",
       order: view.list.map((agent) => agent.address),
@@ -118,7 +121,7 @@ export class Lists {
           id: `rail-${id}`, icon, label, muted: this.tab !== id, onClick: (cx) => this.pick(id, cx),
         }).when(this.tab === id, (el) => el.bg(t.selected)))));
       if (this.tab === "agents") return root.child(this.agents.render(cx, { view, heading: false, expand: false }));
-      return root.child(this.spaces.body(t, true, spaceList, paneList));
+      return root.child(this.spaces.body(t, true, spaceList, paneList, view.revealTarget));
     }
 
     if (!this.spaces.settings.combined)
@@ -128,7 +131,7 @@ export class Lists {
             .flex_1()
             .min_h(0)
             .child(this.spaces.header(t, collapsed))
-            .child(this.spaces.body(t, collapsed, spaceList, paneList)),
+            .child(this.spaces.body(t, collapsed, spaceList, paneList, view.revealTarget)),
         )
         .child(v_flex().flex_1().min_h(0).child(this.agents.render(cx, { view })));
 
@@ -177,7 +180,7 @@ export class Lists {
       const before = tree ? [tree.startsWith("└") ? "" : "│"] : [];
       const branches = items.map(x => x.a
         ? this.agents.agentWithSubs(x.a, nested, t)
-        : [{ height: SPACE_ROW.height,
+        : [{ tabId: x.tab.id, height: SPACE_ROW.height,
             render: () => this.agents.tabRow(w, x.tab, x.tab.id === shownTab, view, t) }]);
       return SpaceTreeRows(branches, t, before, Boolean(kids));
     };
@@ -185,7 +188,7 @@ export class Lists {
     this.spaces.quiet = (w) =>
       Boolean(view.preview) || (!this.folds.has(w.id) && (focusedSpaces.has(w.id) ||
       w.tabs.some((tab) => tab.id === shownTab && plain(tab))));
-    const body = this.spaces.body(t, false, spaceList, paneList);
+    const body = this.spaces.body(t, false, spaceList, paneList, view.revealTarget);
     setAgentOrder(order);
     return root.child(body);
   }

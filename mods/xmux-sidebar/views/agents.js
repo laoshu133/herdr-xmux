@@ -18,6 +18,7 @@ import {
   setAgentOrder,
 } from "herdr";
 import { TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption, Rail, RAIL_CENTER_FROM_ROW, SPACE_ROW, SpaceTreeRows } from "./ui.js";
+import { focusRow } from "../state/focus.js";
 import { ScrollRows } from "../shared/scroll-rows.js";
 import { automaticTabTitle, childTerminalTitle, tabLead } from "../shared/tab-title.js";
 import { focusedChildPreview, openChildPreview } from "../shared/child-preview.js";
@@ -431,7 +432,7 @@ export class Agents {
       ? view.list.flatMap((a) => this.agentWithSubs(a, view, t))
       : view.groups.flatMap((group) => this.groupRows(group, view, t));
 
-    const list = this.scrollRows.render("ag-list", rows, { x: view.collapsed ? 4 : 8, bottom: 14 });
+    const list = this.scrollRows.render("ag-list", rows, { x: view.collapsed ? 4 : 8, bottom: 14, reveal: focusRow(rows, view.revealTarget) });
     if (!opts.view) watchRelease(list, () => this.tabDrag, cx => this.cancelTabDrag(cx));
     return v_flex()
       .size_full()
@@ -653,12 +654,12 @@ export class Agents {
 
   agentWithSubs(a, view, t) {
     const number = view.numbers.get(a.address);
-    if (view.collapsed) return [{ height: 36, render: () => this.railRow(a, number, view, t) }];
+    if (view.collapsed) return [{ address: a.address, height: 36, render: () => this.railRow(a, number, view, t) }];
     const subs = view.trees.get(a.address) ?? [];
-    const row = { height: SPACE_ROW.height, render: () => this.agentRow(a, number, subs, view, t) };
+    const row = { address: a.address, height: SPACE_ROW.height, render: () => this.agentRow(a, number, subs, view, t) };
     if (this.agentsFolded.has(a.address)) return [row];
     return [row, ...subs.map((sub) => ({
-      height: CHILD_ROW.height, render: () => this.subRow(t, sub, view, a),
+      address: sub.t.address, height: CHILD_ROW.height, render: () => this.subRow(t, sub, view, a),
     }))];
   }
 

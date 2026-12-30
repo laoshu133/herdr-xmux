@@ -29,6 +29,10 @@ export class Folds {
     this.storage.setItem(this.key, JSON.stringify([...this.ids]));
   }
 
+  expand(id) {
+    if (this.ids.delete(id)) this.save();
+  }
+
   toggle(id, targets = [id]) {
     this.set(targets, !this.ids.has(id));
   }
@@ -47,11 +51,14 @@ export class SpaceFolds extends Folds {
     super(storage, "spaces");
   }
 
-  // A redraw or restart must not undo an explicit fold of the active space.
-  follow(tab, space) {
-    if (!tab || !space) return;
-    if (this.tab && this.tab !== tab && this.ids.delete(space)) this.save();
-    this.tab = tab;
+  // Keep manual folds on redraw and restart. An explicit reveal can
+  // target the same pane again after the user has scrolled away.
+  follow(key, space, force = false) {
+    const changed = force || (this.lastFocus && this.lastFocus !== key);
+    if (key) this.lastFocus = key;
+    if (!changed || !key && !force) return false;
+    if (space) this.expand(space);
+    return true;
   }
 }
 

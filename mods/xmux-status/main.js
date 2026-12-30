@@ -76,8 +76,11 @@ export default class WorkspaceStatus extends View {
     const ordered = this.orderedAgents();
     const target = ordered.find((agent) => agent.status === "blocked")
       ?? ordered.find((agent) => agent.status === "done");
-    if (target) run("agent.focus", { terminal: target.address });
-    else notify({ title: "No agents need attention", level: "info" });
+    if (target) {
+      run("agent.focus", { terminal: target.address });
+      // A blocked Agent can already have focus while its row is off screen.
+      run("xmux-sidebar.reveal-agent:" + target.address);
+    } else notify({ title: "No agents need attention", level: "info" });
   }
 
   agentSummary(t) {

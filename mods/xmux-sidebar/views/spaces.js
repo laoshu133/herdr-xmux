@@ -26,6 +26,7 @@ import { openMenu } from "./context-menu.js";
 import { machineActions, spaceActions } from "./row-actions.js";
 import { Folds, readState } from "../state/folds.js";
 import { press, advance, insideRow, watchRelease } from "../interactions/drag.js";
+import { focusRow } from "../state/focus.js";
 import { ScrollRows } from "../shared/scroll-rows.js";
 import { NEW_TAB_HINT, newTabClick } from "../shared/new-terminal.js";
 
@@ -858,11 +859,16 @@ export class Spaces {
       .child(this.newSpaceButton());
   }
 
-  body(t, collapsed, sp = spaces(), ps = panes()) {
+  body(t, collapsed, sp = spaces(), ps = panes(), target) {
+    // A new Space can receive focus before its first Git lookup finishes.
+    if (target) this.shown.add(target.space);
     const rows = [...(this.above?.() ?? []), ...this.grouped(t, collapsed, sp, ps)];
-    const reveal = this.revealSpace ? rows.findIndex(row => row.spaceId === this.revealSpace) : -1;
+    const reveal = this.revealSpace ? rows.findIndex(row => row.spaceId === this.revealSpace) : focusRow(rows, target);
     if (reveal >= 0) this.revealSpace = null;
-    const list = this.scrollRows.render("spaces-list", rows, { x: collapsed ? 4 : 8, bottom: 14, reveal });
+    const revealStart = target && reveal > 0 ? rows.findIndex(row => row.spaceId === target.space) : -1;
+    const list = this.scrollRows.render("spaces-list", rows, {
+      x: collapsed ? 4 : 8, bottom: 14, reveal, revealStart,
+    });
     watchRelease(list, () => this.drag, cx => this.cancelDrag(cx));
     return list;
   }

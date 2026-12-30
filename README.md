@@ -48,8 +48,11 @@ Shift-click the same button to open a terminal directly in that Space.
 In the combined Spaces list, click a Space icon to fold its tabs and Agents.
 Alt-click (Option-click on macOS) folds or expands all listed Spaces together.
 Folded Spaces show a count of hidden top-level rows and an `!` if an Agent
-needs attention. Switching to a different tab reveals its Space. Worktrees
-keep their own fold state.
+needs attention. When focus moves to another tab or pane, the sidebar expands
+its ancestors and scrolls just enough to show the row. The Spaces list keeps
+the Space heading in view too when both rows fit. `Ctrl+Cmd+S` and the
+status bar Agent counts also reveal an already focused Agent. Manual scrolling
+and unrelated folds stay unchanged between focus changes.
 
 Machine, Space, Agent group and child terminal folds survive a restart.
 XMux checks for stale sidebar preferences once at startup after machine

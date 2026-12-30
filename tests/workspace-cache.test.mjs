@@ -612,7 +612,7 @@ test("attention follows sidebar order and waits for every blocked Agent to clear
   const calls = [];
   const { WorkspaceStatus } = await moduleAt("../mods/xmux-status/main.js", ["WorkspaceStatus"], {
     View: class {}, agents: () => agents, terminals: () => [child], shared: () => ({ order }),
-    run: (_command, { terminal }) => calls.push(terminal), notify: ({ title }) => calls.push(title),
+    run: (command, args) => calls.push(command === "agent.focus" ? args.terminal : command), notify: ({ title }) => calls.push(title),
   });
   const status = new WorkspaceStatus();
   assert.deepEqual(status.orderedAgents().map(({ status }) => status), ["done", "blocked", "blocked", "blocked"]);
@@ -627,7 +627,10 @@ test("attention follows sidebar order and waits for every blocked Agent to clear
   status.focusAttention();
   agents[0].status = "idle";
   status.focusAttention();
-  assert.deepEqual(calls, ["b", "b", "child", "a", "done", "No agents need attention"]);
+  assert.deepEqual(calls, [
+    ...["b", "b", "child", "a", "done"].flatMap(id => [id, "xmux-sidebar.reveal-agent:" + id]),
+    "No agents need attention",
+  ]);
 });
 
 function deferred() {
@@ -1536,6 +1539,41 @@ test("windowed scroll rows reach later entries and clamp after the list shrinks"
   view.render("rows", rows, { reveal: 93 });
   assert.equal(drawn[item - 1], 93);
   assert(!drawn.includes(0));
+});
+
+test("reveal includes the Space heading when it fits and always keeps the target visible", async () => {
+  const element = () => {
+    const el = new Proxy({}, { get: () => () => el });
+    return el;
+  };
+  let offset, height, selected;
+  const handle = {
+    viewport_size: () => ({ height }), offset: () => ({ y: offset }),
+    scroll_to_item: index => { selected = index; },
+  };
+  const { ScrollRows } = await moduleAt("../lib/xmux/scroll-rows.js", ["ScrollRows"], {
+    div: element, v_flex: element, ScrollHandle: { new: () => handle }, Scrollbar: { vertical: element },
+  });
+  const view = new ScrollRows();
+  const drawn = [];
+  const rows = Array.from({ length: 100 }, (_, i) => ({
+    height: i === 30 ? 34 : i === 32 ? 26 : 30,
+    render() { drawn.push(i); return element(); },
+  }));
+  function reveal(y, h, start = 30) {
+    offset = y;
+    height = h;
+    selected = null;
+    drawn.length = 0;
+    view.render("spaces", rows, { reveal: 32, revealStart: start });
+    return drawn[selected - 1];
+  }
+  // Heading starts at 900, child ends at 990.
+  assert.equal(reveal(2000, 90), 30);
+  assert.equal(reveal(901, 120), 30);
+  assert.equal(reveal(2000, 89), 32);
+  assert.equal(reveal(0, 90), 32);
+  assert.equal(reveal(2000, 120, 35), 32); // Pinned above its Space.
 });
 
 test("windowed rows sync window mouse events only when scroll offset actually moves", async () => {
