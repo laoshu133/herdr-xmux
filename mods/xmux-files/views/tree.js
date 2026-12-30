@@ -5,8 +5,7 @@ import { panes, shared, spaces, theme } from "herdr";
 import { fileMenuTarget, showFileMenu } from "../shared/file-menu.js";
 import { baseName, holdsChange, TOTAL_ROWS } from "../files/model.js";
 import { viewerEntries } from "../actions/open.js";
-import { VSCODE_BUNDLE } from "../shared/vscode.js";
-import { foundEditors } from "../actions/outside.js";
+import { editorChoices, VS_CODE } from "../actions/outside.js";
 import { TEXT, Badge, Chevron, FileIcon, Icon, markColor, IconButton, Message, Panel, PanelHeader, StatusLetter } from "./ui.js";
 
 const INDENT = 14;
@@ -114,9 +113,7 @@ export const treeMethods = {
   folderMenu(t) {
     const FINDER = "finder";
     const remote = Boolean(this.on);
-    const editors = remote
-      ? foundEditors().filter((e) => e.bundle === VSCODE_BUNDLE)
-      : foundEditors();
+    const editors = editorChoices(this.on);
     return this.chooser({
       id: "files-folder",
       accessibilityLabel: "Open this folder",
@@ -141,7 +138,7 @@ export const treeMethods = {
       ],
       onChoose: (id) => {
         if (id === FINDER) this.openWithDefault(this.root);
-        else if (id === VSCODE_BUNDLE) this.openInVsCode({ root: this.root, on: this.on });
+        else if (id === VS_CODE.bundle) this.openInVsCode({ root: this.root, on: this.on });
         else this.openInEditor(editors.find((e) => e.bundle === id), this.root);
       },
     });

@@ -30,6 +30,17 @@ function canPark(address, parent) {
     panes().some(p => p.terminal === address);
 }
 
+function openCodeAction(space, root) {
+  if (!space || !root) return null;
+  return item("Open in VSCode", "terminal", async () => {
+    try {
+      await openInVsCode({ root, on: space.machine });
+    } catch (error) {
+      notify({ title: "Could not open folder", body: String(error), level: "error" });
+    }
+  });
+}
+
 export function agentActions(owner, a, view, name, location) {
   const { address, tab, pane } = a;
   const term = view.byAddress.get(address);
@@ -47,7 +58,8 @@ export function agentActions(owner, a, view, name, location) {
     target ? [item("Rename Tab…", "square-pen", () => run("tab.rename", { id: tab })),
       ...["right", "down"].map(direction => item(direction === "right" ? "Split Right" : "Split Down",
         direction === "right" ? "panel-right" : "panel-bottom", () => run("pane.split", { pane, direction })))] : [],
-    [view.reveal && space && item("Reveal in Spaces", "layers", () => view.reveal(space)),
+    [openCodeAction(space, target?.cwd ?? term?.cwd ?? space?.folder),
+      view.reveal && space && item("Reveal in Spaces", "layers", () => view.reveal(space)),
       parent && canPark(address, parent) && item("Show as Child", "branch", () => {
         if (canPark(address, parent)) run("terminal.park", { terminal: address });
       })],
@@ -109,12 +121,8 @@ export function spaceActions(space, git, path, fold) {
     props: { space: id, action },
   }));
   const canOpen = path && window()?.platform === "macos";
-  const open = async destination => {
+  const reveal = async () => {
     try {
-      if (destination === "vscode") {
-        await openInVsCode({ root: path, on: space.machine });
-        return;
-      }
       const result = await exec("open", ["-R", path], {});
       if (result.code !== 0) throw new Error(result.stderr);
     } catch (error) {
@@ -126,8 +134,8 @@ export function spaceActions(space, git, path, fold) {
       git && worktree("New Worktree…", "new"), git && worktree("Open Worktree…", "open")],
     [item("Rename Space…", "square-pen", () => run("space.rename", { id })),
       ...(fold ? foldActions(fold.folds, id, fold.ids, "Space") : [])],
-    [copy("Copy Path", path), canOpen && !space.machine && item("Reveal in Finder", "search", () => open("finder")),
-      canOpen && item("Open in VSCode", "terminal", () => open("vscode"))],
+    [copy("Copy Path", path), canOpen && !space.machine && item("Reveal in Finder", "search", reveal),
+      openCodeAction(space, path)],
     [git?.linked && worktree("Remove Worktree…", "remove"),
       danger("Close Space", () => run("space.close", { id }))],
   ];

@@ -1,16 +1,11 @@
+import { resolveCommand } from "./shared/cli.js";
+
 // Herdr's shell check can miss user-local installs when the app has a shorter PATH.
 export async function resolveAgy(agents, machine, exec) {
   const agy = agents.find(a => a.key === "antigravity");
   if (!agy || agy.installed) return agents;
-  try {
-    const result = await exec("sh", ["-c", 'command -v agy || { test -x "$HOME/.local/bin/agy" && echo "$HOME/.local/bin/agy"; }'],
-      { on: machine, timeout: 1500 });
-    const path = result.stdout.trim();
-    if (result.code === 0 && path.startsWith("/")) {
-      return agents.map(a => a === agy ? { ...a, installed: true, run: [path] } : a);
-    }
-  } catch { /* Keep Herdr's detection result if the machine is unavailable. */ }
-  return agents;
+  const path = await resolveCommand("agy", exec, { on: machine });
+  return path ? agents.map(a => a === agy ? { ...a, installed: true, run: [path] } : a) : agents;
 }
 
 const hiddenAgents = new Set(["opencode", "cursor", "copilot", "amp", "crush", "goose", "hermes", "omp", "pig"]);

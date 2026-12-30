@@ -3,6 +3,7 @@
 export function menuMethods(Select) {
   return {
     chooser({ id, choices, value, onChoose, triggerFocus, ...rest }) {
+      if (!choices.length) choices = [{ id: "empty", label: "No options available", disabled: true }];
       const enabled = choices.filter((c) => !c.disabled);
       return Select({
         id,

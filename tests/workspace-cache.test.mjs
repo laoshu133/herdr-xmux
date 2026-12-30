@@ -1107,8 +1107,7 @@ test("all file menus carry absolute path, relative path, workspace, machine and 
 test("Files menu replaces Open in new tab with one shared VS Code action", async () => {
   const f = await fileMenuFixture(), calls = [];
   const { contextMenuMethods } = await moduleAt("../mods/xmux-files/views/context-menu.js", ["contextMenuMethods"], {
-    VSCODE_BUNDLE: "com.microsoft.VSCode",
-    foundEditors: () => [{ bundle: "com.microsoft.VSCode", name: "VS Code" }, { bundle: "other", name: "Other Editor" }],
+    foundEditors: () => [{ bundle: "other", name: "Other Editor" }],
     shared: () => false, chatItems: () => [{ label: "Add to chat" }, { label: "Add to other chat" }],
   });
   const state = { menuSpace: "owner", spaceAgents: () => [], newAgentChoices: () => [],
@@ -1158,8 +1157,8 @@ test("Changes and Commits file rows open the menu without picking or staging", a
 
 test("VS Code opening keeps workspace and path separate, including remote SSH; failure is handled", async () => {
   const calls = [], errors = [];
-  const vscode = await moduleAt("../lib/xmux/vscode.js", ["openInVsCode", "VSCODE_BUNDLE", "EDITOR_PATHS"], {
-    shared: key => key === "xmux-files.editor-paths" && { "com.microsoft.VSCode": "/Custom Apps/VS Code.app" },
+  const vscode = await moduleAt("../lib/xmux/vscode.js", ["openInVsCode"], {
+    resolveCommand: async () => "/Custom Apps/bin/code",
     exec: async (...args) => { calls.push(args); return { code: 0 }; },
     hc: async () => ({ code: 0, stdout: JSON.stringify({ machines: [{ name: "server", target: "my host" }] }) }),
   });
@@ -1168,7 +1167,7 @@ test("VS Code opening keeps workspace and path separate, including remote SSH; f
   });
   const file = { root: "/repo with spaces", path: "/repo with spaces/a b.js" };
   await state.openInVsCode(file);
-  assert.deepEqual(calls.at(-1), ["/Custom Apps/VS Code.app/Contents/Resources/app/bin/code",
+  assert.deepEqual(calls.at(-1), ["/Custom Apps/bin/code",
     ["--reuse-window", file.root, file.path], {}]);
   await state.openInVsCode({ ...file, on: "server" });
   assert.deepEqual(calls.at(-1)[1], ["--remote", "ssh-remote+my host", file.root, file.path]);
@@ -1176,20 +1175,19 @@ test("VS Code opening keeps workspace and path separate, including remote SSH; f
   assert.match(errors.at(-1)[1], /No SSH target/);
   assert.equal(calls.length, 2);
   await state.openInVsCode({ root: "/demo", on: "server" });
-  assert.deepEqual(calls.at(-1), ["open", ["-b", "com.microsoft.VSCode",
-    "vscode://vscode-remote/ssh-remote+my host/demo"], {}]);
+  assert.deepEqual(calls.at(-1), ["/Custom Apps/bin/code", ["--remote", "ssh-remote+my host", "/demo"], {}]);
   assert.deepEqual(errors.at(-1), ["xmux-files.error", null]);
 });
 
 test("shared VS Code launcher infers a workspace and never opens an unrelated local folder", async () => {
   const calls = [];
   const { openInVsCode } = await moduleAt("../lib/xmux/vscode.js", ["openInVsCode"], {
-    shared: () => null,
+    resolveCommand: async () => "/bin/code",
     exec: async (...args) => { calls.push(args); return { code: 0 }; },
     hc: async () => ({ code: 1, stderr: "Machine lookup failed" }),
   });
   await openInVsCode({ path: "/repo/src/a b.js" });
-  assert.deepEqual(calls[0], ["/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
+  assert.deepEqual(calls[0], ["/bin/code",
     ["--reuse-window", "/repo/src", "/repo/src/a b.js"], {}]);
   await assert.rejects(openInVsCode({ root: "/repo", on: "offline" }), /Machine lookup failed/);
   await assert.rejects(openInVsCode({}), /Missing VS Code/);
@@ -1198,7 +1196,7 @@ test("shared VS Code launcher infers a workspace and never opens an unrelated lo
 
 test("shared VS Code launcher reports folder and file launch errors to the caller", async () => {
   const { openInVsCode } = await moduleAt("../lib/xmux/vscode.js", ["openInVsCode"], {
-    shared: () => null,
+    resolveCommand: async () => "/bin/code",
     exec: async () => ({ code: 1, stderr: "VS Code missing" }),
   });
   await assert.rejects(openInVsCode({ root: "/repo" }), /VS Code missing/);
@@ -1929,4 +1927,56 @@ test("machine and Space rows distinguish selection from sorting and reject cross
   release(a, a, 2);
   release(a, b, 8);
   assert.deepEqual(calls, [["space.select", { id: "a" }], ["space.move", { id: "a", index: 2 }]]);
+});
+
+test("remote Files folder menu always offers VS Code even when Spotlight finds no editors", async () => {
+  let cached = [];
+  const { VS_CODE, editorChoices } = await moduleAt("../mods/xmux-files/actions/outside.js",
+    ["VS_CODE", "editorChoices"], { shared: () => cached });
+  const trigger = new Proxy({}, { get: () => () => trigger });
+  const { treeMethods } = await moduleAt("../mods/xmux-files/views/tree.js", ["treeMethods"], {
+    VS_CODE, editorChoices, div: () => trigger, Icon: () => trigger,
+  });
+  const calls = [];
+  const state = { root: "/folder with spaces", on: "server", chooser: spec => spec,
+    openInVsCode: target => calls.push(target) };
+  const menu = treeMethods.folderMenu.call(state, {});
+  assert.deepEqual(menu.choices.map(item => item.label), ["Open in VS Code"]);
+  menu.onChoose(menu.choices[0].id);
+  assert.deepEqual(calls, [{ root: state.root, on: state.on }]);
+  cached = [VS_CODE, { name: "Zed", bundle: "dev.zed.Zed" }];
+  assert.deepEqual(editorChoices("server"), [VS_CODE]);
+  state.on = null;
+  assert.deepEqual(treeMethods.folderMenu.call(state, {}).choices.map(item => item.label),
+    ["Open in VS Code", "Open in Zed", "Open in Finder"]);
+});
+
+test("empty shared chooser shows a disabled explanation", async () => {
+  const { menuMethods } = await import("../lib/xmux/menu.js");
+  const menu = menuMethods(spec => spec).chooser({ id: "empty", choices: [] });
+  assert.equal(menu.choices.length, 1);
+  assert.ok(menu.choices[0].disabled && menu.choices[0].label);
+});
+
+test("CLI lookup honors PATH before fallbacks and handles spaces in install paths", async () => {
+  const { resolveCommand } = await import("../lib/xmux/cli.js");
+  const dir = await mkdtemp(tmpdir() + "/xmux cli ");
+  try {
+    await writeFile(dir + "/sh", "#!/bin/sh\n", { mode: 0o755 });
+    const run = path => async (_, args) => ({
+      code: 0, ...await promisify(execFile)("/bin/sh", args, { env: { PATH: path, HOME: dir } }),
+    });
+    assert.equal(await resolveCommand("sh", run("/bin"), { extraPath: dir }), "/bin/sh");
+    assert.equal(await resolveCommand("sh", run(dir + "/missing"), { extraPath: dir }), dir + "/sh");
+    assert.equal(await resolveCommand("code", run(dir)), null);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("missing code CLI gives an actionable error without attempting to open anything", async () => {
+  const { openInVsCode } = await moduleAt("../lib/xmux/vscode.js", ["openInVsCode"], {
+    resolveCommand: async () => null, exec: () => assert.fail("unexpected launch"),
+  });
+  await assert.rejects(openInVsCode({ root: "/demo" }), /Install the 'code' command in PATH/);
 });

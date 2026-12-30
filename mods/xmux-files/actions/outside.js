@@ -1,13 +1,12 @@
 // Local apps open local paths directly. VS Code can also open a path through
 // the SSH connection already configured for a Herdr machine.
 import { appHome, exec, readTextFile, setShared, shared, window } from "herdr";
-import { EDITOR_PATHS, VSCODE_BUNDLE, openInVsCode as launchVsCode } from "../shared/vscode.js";
+import { openInVsCode as launchVsCode } from "../shared/vscode.js";
 
 // Editors found by app ID: a Nix or per-user install isn't in /Applications.
 // More can be added under `settings.editors` in mod.json.
 const EDITORS = [
   { name: "Zed", bundle: "dev.zed.Zed" },
-  { name: "VS Code", bundle: VSCODE_BUNDLE },
   { name: "Cursor", bundle: "com.todesktop.230313mzl4w4u92" },
   { name: "Windsurf", bundle: "com.exafunction.windsurf" },
   { name: "Sublime Text", bundle: "com.sublimetext.4" },
@@ -17,26 +16,27 @@ const EDITORS = [
 const FOUND = "xmux-files.editors";
 const ERROR = "xmux-files.error";
 
-export const foundEditors = () => shared(FOUND) ?? [];
+// Always offer the CLI action, even before discovery finishes. Ignore old cached
+// VS Code bundles and custom duplicates from earlier versions of the menu.
+export const VS_CODE = { name: "VS Code", bundle: "com.microsoft.VSCode" };
+export const foundEditors = () => (shared(FOUND) ?? []).filter(e => e.bundle !== VS_CODE.bundle);
+export const editorChoices = on => on ? [VS_CODE] : [VS_CODE, ...foundEditors()];
 
 export const outsideMethods = {
   // One lookup per app ID, done once: Spotlight knows apps wherever they're installed.
   findEditors(cx, extra = []) {
     if (window()?.platform === "windows") return;
     cx.spawn(async (cx) => {
-      const found = [], paths = {};
+      const found = [];
       for (const editor of [...EDITORS, ...extra]) {
+        if (editor.bundle === VS_CODE.bundle) continue;
         const r = await exec(
           "mdfind",
           [`kMDItemCFBundleIdentifier == '${String(editor.bundle).replace(/'/g, "")}'`],
           {},
         ).catch(() => null);
-        if (r?.code === 0 && r.stdout.trim()) {
-          found.push(editor);
-          paths[editor.bundle] = r.stdout.trim().split("\n")[0];
-        }
+        if (r?.code === 0 && r.stdout.trim()) found.push(editor);
       }
-      setShared(EDITOR_PATHS, paths);
       setShared(FOUND, found);
       cx.notify();
     });

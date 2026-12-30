@@ -148,8 +148,10 @@ machine name for remote terminals. Right-click an Agent in the sidebar or
 the top tab bar for **Copy ID** and **Copy Address**. Hover over **Copy As**
 to reveal the name, path and other available details. For split tabs, the
 tab bar uses the focused Agent or the first Agent if another pane has focus.
-On macOS, **Open in VSCode** opens the Space folder locally or via VS Code
-Remote - SSH using the machine’s configured SSH target. Relayed machines
+**Open in VSCode** opens the Space folder or the Agent's working directory.
+Files uses the same local `code` CLI for files and folders. XMux checks PATH,
+user-local and standard install directories, including the macOS app's bundled CLI.
+Remote workspaces use VS Code Remote - SSH with the machine’s configured SSH target. Relayed machines
 without a direct SSH connection are unsupported.
 
 Right-click a child for **Open as Tab**. **Show as Child** puts the running

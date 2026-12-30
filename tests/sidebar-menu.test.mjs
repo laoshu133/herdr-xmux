@@ -22,7 +22,7 @@ async function fixture(machines = [{ name: "m", target: "work-host" }]) {
   const cx = { notify() {}, stop_propagation() {}, focus_handle: () => ({ focus() {} }),
     timer: { every() {}, after() {} }, write_to_clipboard: text => calls.push(text) };
   let overlay;
-  const deps = { ...gestures, Folds, ReadMarks, readState, localStorage, ScrollRows: class {},
+  const deps = { resolveCommand: async () => "/bin/code", ...gestures, Folds, ReadMarks, readState, localStorage, ScrollRows: class {},
     agents: () => [a], terminals: () => [parent, child], spaces: () => [space], panes: () => ps,
     focused: () => ({ tab: a.focused ? a.tab : "other" }), narrow: () => false,
     shared: () => undefined, focusedChildPreview: () => null, placeKeptTabs() {},
@@ -200,7 +200,7 @@ test("Space and Machine menus respect remote paths and preserve worktree operati
   const code = find(local, "Open in VSCode");
   assert(!code.children);
   await code.run();
-  assert.deepEqual(calls.at(-1), ["open", ["-b", "com.microsoft.VSCode", "/demo"], {}]);
+  assert.deepEqual(calls.at(-1), ["/bin/code", ["/demo"], {}]);
   assert(find(local, "Remove Worktree…"));
   const remote = spaceActions({ ...space, machine: "m" }, null, "/项目/a b#c'd");
   assert.deepEqual(items(remote).map(i => i.label),
@@ -209,8 +209,7 @@ test("Space and Machine menus respect remote paths and preserve worktree operati
   await find(remote, "Open in VSCode").run();
   assert.deepEqual(calls.slice(2), [
     ["hc", ["machine", "ls", "--json"]],
-    ["open", ["-b", "com.microsoft.VSCode",
-      "vscode://vscode-remote/ssh-remote+work-host/%E9%A1%B9%E7%9B%AE/a%20b%23c%27d"], {}],
+    ["/bin/code", ["--remote", "ssh-remote+work-host", "/项目/a b#c'd"], {}],
   ]);
 });
 
@@ -355,8 +354,23 @@ test("Open in VSCode keeps the popup alive through SSH lookup and launch", async
   await task;
   assert.deepEqual(calls, [
     ["hc", ["machine", "ls", "--json"]],
-    ["open", ["-b", "com.microsoft.VSCode", "vscode://vscode-remote/ssh-remote+m4/Users/xiaomi/works/ccc-xm"], {}],
+    ["/bin/code", ["--remote", "ssh-remote+m4", "/Users/xiaomi/works/ccc-xm"], {}],
     ["close", "popup"],
   ]);
   menu.close();
+});
+
+test("Agent tab and sidebar menus use the pane working directory on the right SSH host", async () => {
+  const { owner, space, a, read, cx, calls, ContextMenu } = await fixture();
+  space.machine = "m";
+  const view = read();
+  for (const top of [true, false]) {
+    if (top) owner.showTabMenu(a.space, a.tab, a.pane, view, cx);
+    else owner.showAgentMenu(a, view, cx);
+    const menu = new ContextMenu();
+    menu.init({}, cx);
+    await find(menu.menu.groups, "Open in VSCode").run();
+    assert.deepEqual(calls.at(-1), ["/bin/code", ["--remote", "ssh-remote+work-host", "/demo"], {}]);
+    menu.close();
+  }
 });

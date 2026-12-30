@@ -21,8 +21,7 @@ import {
 import { newCode, CodeEditor, CodeRows } from "../shared/code-viewer.js";
 import { fileMenuTarget, showFileMenu } from "../shared/file-menu.js";
 import { viewerEntries } from "../actions/open.js";
-import { VSCODE_BUNDLE } from "../shared/vscode.js";
-import { foundEditors } from "../actions/outside.js";
+import { editorChoices, VS_CODE } from "../actions/outside.js";
 import { readWorktreeStatus, resolveGitRoot } from "../shared/git-status.js";
 import { fileIcon, isLight } from "../shared/file-icons.js";
 import { readPreviewImage, readPreviewText, retainPreview } from "../shared/preview-cache.js";
@@ -497,9 +496,7 @@ export const viewerMethods = {
   viewerActions() {
     const t = theme();
     const file = this.file;
-    const editors = file?.on
-      ? foundEditors().filter((editor) => editor.bundle === VSCODE_BUNDLE)
-      : foundEditors();
+    const editors = editorChoices(file?.on);
     const markdown = Boolean(file && isMarkdown(file.path));
     const svg = Boolean(file && isSvg(file.path));
     const previewing = this.showsPreview();
@@ -582,7 +579,7 @@ export const viewerMethods = {
         },
       })))
       // Opening elsewhere is the final action in every preview, including remote VS Code.
-      .when(editors.length > 0, (el) =>
+      .when(Boolean(file), (el) =>
         el.child(
           this.chooser({
             id: "viewer-open-in",
@@ -591,7 +588,7 @@ export const viewerMethods = {
             trigger: MenuButton({ id: "viewer-open-in-trigger", label: "Open in" }),
             choices: editors.map((e) => ({ id: e.bundle, label: e.name })),
             onChoose: (bundle) => {
-              if (bundle === VSCODE_BUNDLE) this.openInVsCode(file);
+              if (bundle === VS_CODE.bundle) this.openInVsCode(file);
               else this.openInEditor(editors.find((e) => e.bundle === bundle), file.path);
             },
           }),
