@@ -18,7 +18,7 @@ import {
 } from "herdr";
 import { TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption, Rail, RAIL_CENTER_FROM_ROW, SPACE_ROW, SpaceTreeRows } from "./ui.js";
 import { ScrollRows } from "../shared/scroll-rows.js";
-import { automaticTabTitle, floatingTerminalTitle, tabLead } from "../shared/tab-title.js";
+import { automaticTabTitle, childTerminalTitle, tabLead } from "../shared/tab-title.js";
 import { focusedChildPreview, openChildPreview } from "../shared/child-preview.js";
 import { keepChildTerminal, keepDestination, placeKeptTabs } from "./child-preview.js";
 
@@ -332,7 +332,7 @@ export class Agents {
   subRow(t, s, view, parent) {
     const k = s.t;
     const st = kidStatus(k);
-    const name = k.title ? floatingTerminalTitle(k) : k.name || k.template || k.program?.name || k.address;
+    const name = childTerminalTitle(k);
     const height = CHILD_ROW.height;
     const pic = icon(k.program, CHILD_ROW.icon, t.foreground);
     const on = k.address === view.shown;

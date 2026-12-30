@@ -3,7 +3,7 @@ import { h_flex } from "gpui-base";
 import { agents, closeOverlay, panes, props, run, spaces, terminals, theme } from "herdr";
 import { forgetChildPreview, rememberChildPreview, updateChildPreviewTitleFocus } from "../shared/child-preview.js";
 import { dialogTitlebar, dialogTitlebarButton } from "../shared/dialog-titlebar.js";
-import { floatingTerminalTitle } from "../shared/tab-title.js";
+import { childTerminalTitle } from "../shared/tab-title.js";
 
 const STATUS = { working: "working", blocked: "needs you", done: "finished", idle: "idle", error: "error" };
 const KEEP_PLACEMENTS = Symbol.for("xmux.child-preview.keep-placements");
@@ -113,8 +113,8 @@ export class ChildPreview {
     const allPanes = panes();
     const hasPane = allPanes.some(pane => pane.terminal === terminal);
     const keep = hasPane ? null : keepDestination(terminal, allPanes, allTerminals, spaces());
-    const rawTitle = entry?.name || (entry ? floatingTerminalTitle(entry) : terminal);
-    const title = rawTitle === terminal ? terminal?.split("/").pop() : rawTitle;
+    const title = entry ? childTerminalTitle(entry) : terminal?.split("/").pop();
+    const tooltip = entry?.name && entry.name !== title ? `${title}\n${entry.name}` : title;
     const origin = previewOrigin(terminal, title, parent);
 
     return dialogTitlebar(t, "child-preview-title")
@@ -126,7 +126,7 @@ export class ChildPreview {
       })
       .when(Boolean(icon), bar => bar.child(icon.flex_none()))
       .child(h_flex().min_w(0).flex_1().gap(8).items_center()
-        .child(div().min_w(0).truncate().tooltip(title).child(title))
+        .child(div().min_w(0).truncate().tooltip(tooltip).child(title))
         .when(Boolean(STATUS[status]), bar => bar.child(div().flex_none().text_color(t[status] ?? t.dim).child(STATUS[status])))
         .when(Boolean(origin), bar => bar.child(div().min_w(0).truncate().text_color(t.dim).tooltip(origin).child(origin))))
       .when(Boolean(hasPane || keep), bar => bar.child(dialogTitlebarButton(t, "keep", hasPane ? "↗ go to" : "↗ Open as Tab",

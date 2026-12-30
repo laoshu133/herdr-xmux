@@ -1027,12 +1027,12 @@ test("sidebar children display the Core terminal title and reported state", asyn
     if (key === "when" && value) apply(row);
     return row;
   } });
-  const { floatingTerminalTitle } = await moduleAt(
-    "../lib/xmux/tab-title.js", ["floatingTerminalTitle"], { home: () => "/home/me" },
+  const { childTerminalTitle } = await moduleAt(
+    "../lib/xmux/tab-title.js", ["childTerminalTitle"], { home: () => "/home/me" },
   );
   const { SPACE_ROW, TEXT } = await moduleAt("../mods/xmux-sidebar/views/ui.js", ["SPACE_ROW", "TEXT"]);
   const { Agents } = await moduleAt("../mods/xmux-sidebar/views/agents.js", ["Agents"], {
-    floatingTerminalTitle, SPACE_ROW, TEXT, div: () => row, h_flex: () => row,
+    childTerminalTitle, SPACE_ROW, TEXT, div: () => row, h_flex: () => row,
   });
   const sidebar = new Agents();
   const statuses = [];
@@ -1979,4 +1979,48 @@ test("missing code CLI gives an actionable error without attempting to open anyt
     resolveCommand: async () => null, exec: () => assert.fail("unexpected launch"),
   });
   await assert.rejects(openInVsCode({ root: "/demo" }), /Install the 'code' command in PATH/);
+});
+
+test("Worker sidebar and preview follow the live task, keeping the hc name in the tooltip", async () => {
+  const terminal = {
+    address: "mi-ber/t2mb", parent: "mi-ber/t126", name: "meta-inspiration-fallback",
+    program: { agent: true, name: "Codex", key: "codex" }, status: "working",
+    title: "⠏ 执行灵感兜底任务并回调 t126 | gd-ai-fde",
+  };
+  const text = [], tips = [];
+  const row = new Proxy({}, { get: (_, key) => (value, apply) => {
+    if (key === "child" && typeof value === "string") text.push(value);
+    if (key === "tooltip") tips.push(value);
+    if (key === "when" && value) apply(row);
+    return row;
+  } });
+  const titles = await moduleAt("../lib/xmux/tab-title.js", ["childTerminalTitle"]);
+  const deps = { ...titles, div: () => row, h_flex: () => row, SPACE_ROW: { padding: 4 },
+    agents: () => [], panes: () => [], spaces: () => [], theme: () => ({}),
+    terminals: () => [terminal, { address: terminal.parent }],
+    dialogTitlebar: () => row, dialogTitlebarButton: () => row };
+  const { Agents } = await moduleAt("../mods/xmux-sidebar/views/agents.js", ["Agents"], deps);
+  const { ChildPreview } = await moduleAt("../mods/xmux-sidebar/views/child-preview.js", ["ChildPreview"], deps);
+  const sidebar = new Agents();
+  sidebar.status = () => row;
+  const preview = Object.assign(new ChildPreview(), { focus: {}, terminal: terminal.address });
+  for (const [raw, expected] of [
+    [terminal.title, "执行灵感兜底任务并回调 t126"],
+    ["⠴ 新任务 | gd-ai-fde", "新任务"],
+    ["Codex", terminal.name], ["  ", terminal.name],
+  ]) {
+    terminal.title = raw;
+    text.length = tips.length = 0;
+    sidebar.subRow({}, { t: terminal, lines: [] }, {});
+    preview.render();
+    assert.deepEqual(text, [expected, expected, "working", "t2mb from mi-ber/t126"]);
+    assert.ok(tips.includes(expected === terminal.name ? expected : expected + "\n" + terminal.name));
+  }
+  delete terminal.name;
+  terminal.template = "worker";
+  assert.equal(titles.childTerminalTitle(terminal), "worker");
+  delete terminal.template;
+  assert.equal(titles.childTerminalTitle(terminal), "Codex");
+  delete terminal.program;
+  assert.equal(titles.childTerminalTitle(terminal), "t2mb");
 });
